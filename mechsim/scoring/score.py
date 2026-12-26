@@ -9,15 +9,27 @@ a run error is scored as errored, every criterion with it (SCO-007, TST-023). A 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from mechsim.design.schema import OpenValue
+from mechsim.integrity.checks.rating import ROUND_OFF
 from mechsim.record.validity import NOT_VALID_KIND, CarriedValidity, flagged
+from mechsim.run_lines import Approximation, Plain, note_text, number_text, report_lines
 from mechsim.scoring.statistics import StatisticError, compare, statistic, window_indices, within
-from mechsim.testing.baseline import Baseline, BaselineDiff, Change, Entry, RunIdentity, diff_baselines, entry_key
+from mechsim.testing.baseline import (
+    Baseline,
+    BaselineDiff,
+    Change,
+    Entry,
+    FileDigests,
+    RunIdentity,
+    diff_baselines,
+    entry_key,
+)
 from mechsim.testing.driver import (
     FAULT_KIND,
     INTEGRITY_KIND,
@@ -30,6 +42,7 @@ from mechsim.testing.driver import (
     Series,
     StructuralError,
 )
+from mechsim.testing.foreign_lines import with_known
 from mechsim.testing.schema import (
     Case,
     DesignRef,
@@ -46,6 +59,8 @@ from mechsim.testing.schema import (
 
 CriterionStatus = Literal["pass", "fail", "error"]
 CaseStatus = Literal["pass", "fail", "error"]
+# How the cause of a criterion that a run's error leaves unjudged opens, before that error.
+RUN_ERROR = "run error: "
 
 
 # ===== Errors and result types ==============================================
@@ -73,6 +88,12 @@ class CriterionResult:
         if self.measured is None:
             return None
         return f"{self.measured:.12g} {self.unit}".strip()
+
+    def printed_text(self) -> str | None:
+        """`measured_text` as a report prints it: a signal's level or a rail's state without its unit, 1."""
+        if self.measured is not None and self.unit == "1":
+            return f"{self.measured:.12g}"
+        return self.measured_text()
 
 
 @dataclass(frozen=True)
@@ -150,7 +171,7 @@ def score_run(
     for criterion in case.criteria:
         limit = _limit_text(criterion, limits)
         if report.errored:
-            results.append(CriterionResult(criterion.name, "error", limit, note=f"run error: {report.error}"))
+            results.append(CriterionResult(criterion.name, "error", limit, note=f"{RUN_ERROR}{report.error}"))
             continue
         view.read_not_valid = None
         try:
@@ -195,8 +216,32 @@ def score_run(
         run=run,
         approximations=report.approximations + _layer_approximations(recording),
         crossings=crossings + tuple(line for line, _ in invalid),
-        notes=tuple(report.notes) + tuple(remarks) + _before_lines(case, steppers, report) + range_lines,
+        notes=_told_once(report) + tuple(remarks) + _before_lines(case, steppers, report) + range_lines,
     )
+
+
+# How the note opens that the own-weight look of the running member and that of the table after it both make (INT-005,
+# ruling 79), up to its numbers.
+HOGGING = re.compile(r"strength of '.*?': may read low under a carried couple ")
+
+
+def _told_once(report: RunReport) -> tuple[str, ...]:
+    """The run's notes but for what the report says elsewhere: one that is an approximation line's detail, as the
+    evaluation start's is, and the first of a member's two own-weight notes; the second is the table's, at the design
+    load that the safety factor is judged at. The archive holds them all."""
+    details = set(report.approximations)
+    last: dict[str, int] = {}
+    for index, note in enumerate(report.notes):
+        found = HOGGING.match(note)
+        if found is not None:
+            last[found.group()] = index
+    lines: list[str] = []
+    for index, note in enumerate(report.notes):
+        found = HOGGING.match(note)
+        if note in details or (found is not None and last[found.group()] != index):
+            continue
+        lines.append(note)
+    return tuple(lines)
 
 
 def _before_lines(case: Case, steppers: _StepperView, report: RunReport) -> tuple[str, ...]:
@@ -219,6 +264,7 @@ def _before_lines(case: Case, steppers: _StepperView, report: RunReport) -> tupl
 
 # ===== Structural and swing views ===========================================
 STRUCTURAL_KINDS = ("safety_factor", "deflection")
+RATED_LOAD_KIND = "rated_load"
 SWING_KIND = "swing"
 _AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 
@@ -335,6 +381,15 @@ class _DeflectionHistory(Protocol):
     def deflection_series(self, member: str) -> tuple[Sequence[float], Sequence[float]] | None: ...
 
 
+@runtime_checkable
+class _RatedLoads(Protocol):
+    """Integrity results that also carry the rating check's rows (the integrity report)."""
+
+    def rated_load(self, tool: str) -> tuple[float, float] | None: ...
+
+    def unrated(self, tool: str) -> str: ...
+
+
 class _StructuralView:
     """The run's record view plus the integrity results it carries (SCO-014): `safety_factor:<member>` (the minimum
     over the run, dimensionless) read from the per-member table as one sample at the time integrity reports for it;
@@ -344,7 +399,9 @@ class _StructuralView:
     (invariant 7). A member the engine flagged (`not_valid`, rulings 69, 72): its safety factor (the minimum over the
     run, which holds the not-valid interval) and a deflection without its history are unevaluable with the not-valid
     reason; its deflection history is NaN after the flag time, so a window reaching into it is unevaluable with that
-    reason (`read_not_valid`) and a window before it is scored. Other refs go to the recording."""
+    reason (`read_not_valid`) and a window before it is scored. `rated_load:<tool>` (kg) is the value of the rating
+    check's row of that end effector (INT-039) as one sample at the row's time; without a row it is unevaluable with
+    the check's reason. Other refs go to the recording."""
 
     def __init__(
         self,
@@ -376,10 +433,12 @@ class _StructuralView:
 
     def series(self, reference: str) -> Series:
         kind, _, member = reference.partition(":")
-        if kind not in STRUCTURAL_KINDS:
+        if kind not in STRUCTURAL_KINDS and kind != RATED_LOAD_KIND:
             return self._recording.series(reference)
         if self._integrity is None:
             raise _UnevaluableError(f"{reference}: the run has no integrity results")
+        if kind == RATED_LOAD_KIND:
+            return _rated_load(reference, member, self._integrity)
         try:
             entry = self._integrity.member(member)
         except KeyError as error:
@@ -409,6 +468,16 @@ class _StructuralView:
         if record is not None:
             raise _UnevaluableError(f"{reference}: {record.reason()}")
         return Series((time,), (value,), unit)
+
+
+def _rated_load(reference: str, tool: str, integrity: object) -> Series:
+    if not isinstance(integrity, _RatedLoads):
+        raise _UnevaluableError(f"{reference}: the run's integrity results hold no rated loads")
+    found = integrity.rated_load(tool)
+    if found is None:
+        raise _UnevaluableError(f"{reference}: {integrity.unrated(tool)}")
+    value, time = found
+    return Series((time,), (value,), "kg")
 
 
 # ===== Steppers =============================================================
@@ -525,7 +594,7 @@ class _StepperView:
             values = tuple(item - base for item in values)
         return Series(tuple(whole.times[first:]), tuple(values), whole.unit)
 
-    def before_line(self, motor: str) -> str | None:
+    def before_line(self, motor: str) -> Approximation | None:
         """Steps lost and the least torque margin before the span's first rest sample, per motor (rulings 91, 93):
         None when the start is 0, the motor is not described, nothing precedes the rest sample, or a quantity is
         unevaluable (its criterion reports why)."""
@@ -550,10 +619,22 @@ class _StepperView:
             if abs(count) >= 0.5:
                 line = f"{line} (first beyond half a step at {time:.6g} s)"
                 break
-        return (
+        detail = (
             f"{line}, least torque margin {margin.values[least]:.6g} N m at {margin.times[least]:.6g} s; the sizing "
             "criteria judge from that rest (SCO-031, SCO-032, rulings 91, 93)"
         )
+        rest, spare = f"{missed.times[first]:.6g}", number_text(margin.values[least])
+        # Below half a step the count is of no whole step lost (SCO-031).
+        before = f"no step was lost and the least margin was {spare} N m: nothing to do."
+        if abs(lost) >= 0.5:
+            before = (
+                f"they came to {number_text(lost)} and {spare} N m: if your firmware counts steps, the machine is off "
+                "by as many."
+            )
+        text = (
+            f"`missed_steps` and `torque_margin` are judged from {rest} s on, when it stood still. Before that {before}"
+        )
+        return Approximation(detail, Plain(text, "Motor", ((motor, ""),)))
 
     def _whole(self, kind: str, motor: str, reference: str) -> Series:
         stepper = self._steppers[motor]
@@ -759,14 +840,14 @@ def _not_valid_crossings(recording: RecordView, not_valid: dict[str, CarriedVali
 
 def _layer_approximations(recording: RecordView) -> tuple[str, ...]:
     """Recorded `approximation` events (the signal layer's component notes, such as a load cell saturating; ruling
-    20) as `<source>: <detail>` lines, each once, in record order (SCO-013)."""
+    20) as `<source>: <detail>` lines, each once, in record order, with the plain text of its kind (SCO-013)."""
     lines: list[str] = []
     for event in recording.events():
         if event.kind == "approximation":
             line = f"{event.source}: {event.detail}"
             if line not in lines:
                 lines.append(line)
-    return tuple(lines)
+    return with_known(lines)
 
 
 # ===== Case scoring =========================================================
@@ -951,8 +1032,21 @@ def _value(criterion: ValueCriterion, recording: RecordView, limit: str) -> Crit
             tolerance = _number(criterion.limit, "limit")
         passed = within(measured, target, tolerance)
     else:
-        passed = compare(measured, criterion.comparison, _number(criterion.limit, "limit"))
+        bound = _number(criterion.limit, "limit")
+        if criterion.quantity.startswith(f"{RATED_LOAD_KIND}:"):
+            bound = _rated_bound(criterion.comparison, bound)
+        passed = compare(measured, criterion.comparison, bound)
     return CriterionResult(criterion.name, _status(passed), limit, measured, unit, worst)
+
+
+def _rated_bound(comparison: str, limit: float) -> float:
+    """The limit of a rated load with the rounding the rating check allows its own flag (INT-039), so that a load of
+    exactly the limit is at most and at least the limit whatever holds the payload; a strict comparison stays strict."""
+    if comparison == "at_most":
+        return limit * (1.0 + ROUND_OFF)
+    if comparison == "at_least":
+        return limit * (1.0 - ROUND_OFF)
+    return limit
 
 
 def _status(passed: bool) -> CriterionStatus:
@@ -1130,10 +1224,12 @@ def _entry(case: CaseScore, result: CriterionResult) -> Entry:
     return Entry.model_validate(data)
 
 
-def regression_diff(suite: SuiteScore, baseline: Baseline) -> BaselineDiff:
+def regression_diff(
+    suite: SuiteScore, baseline: Baseline, held: Mapping[str, FileDigests] | None = None
+) -> BaselineDiff:
     """The suite's results against its regression baseline (SCO-009, SCO-010): newly passing, newly failing,
-    unchanged, missing, added, per case and criterion."""
-    return diff_baselines(baseline, suite_baseline(suite))
+    unchanged, missing, added, per case and criterion; `held` as `diff_baselines` takes it."""
+    return diff_baselines(baseline, suite_baseline(suite), held)
 
 
 _DIFF_SECTIONS = ("newly passing", "newly failing", "unchanged", "missing", "added")
@@ -1143,6 +1239,13 @@ def diff_sections(diff: BaselineDiff) -> tuple[tuple[str, tuple[Change, ...]], .
     """The diff's groups in report order: what changed first (SCO-010)."""
     groups = (diff.newly_passing, diff.newly_failing, diff.unchanged, diff.missing, diff.added)
     return tuple(zip(_DIFF_SECTIONS, groups, strict=True))
+
+
+def values_text(values: str | None) -> str:
+    """What follows a line of the diff, in the terminal and in Markdown, for a value that moved (SCO-010)."""
+    if values is None:
+        return ""
+    return f": {values}"
 
 
 def _status_word(status: str | None) -> str:
@@ -1181,14 +1284,46 @@ def report_markdown(suite: SuiteScore, diff: BaselineDiff | None) -> str:
             for change in changes:
                 lines.append(
                     f"- {change.case} / {change.criterion}: {_status_word(change.old)} -> {_status_word(change.new)}"
+                    f"{values_text(change.values)}"
                 )
+                if change.files is not None:
+                    lines.append(f"  - {change.case}: {change.files}")
             lines.append("")
         lines.pop()
     return "\n".join(lines) + "\n"
 
 
+NOT_JUDGED = "not judged: the run ended in the error above"
+
+
+def _not_judged(case: CaseScore, result: CriterionResult) -> bool:
+    """Whether the criterion's cause is the run's error, which the case's error line gives (SCO-008)."""
+    return case.error is not None and result.note == f"{RUN_ERROR}{case.error}"
+
+
 def _cell_text(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
+
+
+ALWAYS_SO = "so in every run of a machine with these parts:"
+IN_FULL = (
+    "these lines in full, with formulas: the archive's attribute `meta_approximations`, the notes it holds: "
+    "`meta_notes`; those of a sensor or amplifier, and what happened when, a fault or a stall: `mechsim replay` "
+    "(designs/GUIDE.md)"
+)
+
+
+def _approximation_text(case: CaseScore, prefix: str, head: str, nested: str) -> list[str]:
+    """The run's approximation lines in their plain texts (SCO-013), what is so in every run last under one heading,
+    then where the details are; a line that has its detail alone as that."""
+    printed = report_lines(case.approximations)
+    lines = [f"{prefix}{line.text}" for line in printed if not line.always]
+    always = [f"{nested}{line.text}" for line in printed if line.always]
+    if len(always) > 0:
+        lines.extend([f"{head}{ALWAYS_SO}", *always])
+    if any(line.plain for line in printed):
+        lines.append(f"{head}{IN_FULL}")
+    return lines
 
 
 def _case_markdown(case: CaseScore) -> list[str]:
@@ -1202,8 +1337,11 @@ def _case_markdown(case: CaseScore) -> list[str]:
         f"- Seed {case.seed}, design {case.design.name} {case.design.version}, controller mode {mode}",
     ]
     if case.run is not None:
+        files = ""
+        if case.run.design_files_hash is not None:
+            files = f"design's files `{case.run.design_files_hash}`, "
         lines.append(
-            f"- Run {case.run.run_id}: design blob `{case.run.design_hash}`, case blob `{case.run.case_hash}`, "
+            f"- Run {case.run.run_id}: design blob `{case.run.design_hash}`, {files}case blob `{case.run.case_hash}`, "
             f"archive sha256 `{case.run.archive_sha256}`"
         )
     else:
@@ -1217,16 +1355,15 @@ def _case_markdown(case: CaseScore) -> list[str]:
     if case.error is not None:
         lines.append(f"- Error: {_cell_text(case.error)}")
     for line in case.notes:
-        lines.append(f"- Note: {_cell_text(line)}")
-    for line in case.approximations:
-        lines.append(f"- Approximation: {line}")
+        lines.append(f"- Note: {_cell_text(note_text(line))}")
+    lines.extend(_approximation_text(case, "- Approximation: ", "- ", "  - "))
     for line in case.crossings:
         lines.append(f"- Integrity crossing: {line}")
     if len(case.criteria) == 0:
         return lines
     lines.extend(["", "| Criterion | Status | Measured | Limit | Worst at | Note |", "|---|---|---|---|---|---|"])
     for result in case.criteria:
-        measured = result.measured_text()
+        measured = result.printed_text()
         if measured is None:
             measured = "n/a"
         worst = ""
@@ -1235,6 +1372,8 @@ def _case_markdown(case: CaseScore) -> list[str]:
         note = ""
         if not case.ran:
             note = "not run"
+        elif _not_judged(case, result):
+            note = NOT_JUDGED
         elif result.note is not None:
             note = result.note
         cells = [result.name, result.status, measured, result.limit, worst, note]
@@ -1279,16 +1418,18 @@ def _case_lines(case: CaseScore) -> list[str]:
         first = "  error: "
         lines.append(first + case.error.replace("\n", "\n" + " " * len(first)))
     for line in case.notes:
-        lines.append(f"  note: {line}")
-    for line in case.approximations:
-        lines.append(f"  approximation: {line}")
+        lines.append(f"  note: {note_text(line)}")
+    lines.extend(_approximation_text(case, "  approximation: ", "  ", "    "))
     for line in case.crossings:
         lines.append(f"  integrity crossing: {line}")
     for result in case.criteria:
         if not case.ran:
             lines.append(f"  {result.status:<5} {result.name}: not run")
             continue
-        measured = result.measured_text()
+        if _not_judged(case, result):
+            lines.append(f"  {result.status:<5} {result.name}: {NOT_JUDGED}")
+            continue
+        measured = result.printed_text()
         if measured is None:
             measured = "n/a"
         line = f"  {result.status:<5} {result.name}: measured {measured}; limit {result.limit}"
@@ -1323,7 +1464,7 @@ def _sweep_tables(cases: Sequence[CaseScore]) -> list[str]:
 def _cell(run: CaseScore, name: str) -> str:
     for result in run.criteria:
         if result.name == name:
-            measured = result.measured_text()
+            measured = result.printed_text()
             if measured is None:
                 return result.status
             return f"{measured} ({result.status})"

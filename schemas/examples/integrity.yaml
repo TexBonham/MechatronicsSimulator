@@ -17,6 +17,7 @@ checks:
       impact_factor: 2.0
       step_threshold: 50 N
       window: 20 ms
+      rise_time: 20 ms
   - check: rating
     severity: warn
   - check: rope_snap

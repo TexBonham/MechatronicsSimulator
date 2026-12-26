@@ -54,4 +54,4 @@ check rules rows "Tier 1 party" to "Tier 2 fastener break".
 | Fixtures | tests/test_integrity_tier2.cpp | 41 |
 | Buckling collapse (INT-029) | tests/test_integrity_tier2.cpp | 180 |
 | Fastener break (INT-030) | tests/test_integrity_tier2.cpp | 426 |
-| Limits table (INT-029, INT-030) | tests/test_integrity_tier2.cpp | 624 |
+| Limits table (INT-029, INT-030) | tests/test_integrity_tier2.cpp | 623 |

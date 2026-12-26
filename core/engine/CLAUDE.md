@@ -18,11 +18,11 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `transmission.hpp` | `Transmission` (belt, screw, gear), `TransmissionOutput`, `PowerFlow`, `couple` (derivation) |
 | `joint_backlash.hpp` | `DriveFlank { side, depth }` from `drive_flank(lead, backlash)`, `flank_force` (spring-damper before the max), `drive_force(lead, rate, K, D, backlash)` = s max(0, K d - D s q'); what a joint's backlash acts on, its dead band, where the max is read and energy (ENG-015, derivation) |
 | `collision.hpp` | `ShapeKind`, `shape_kind(name)` (unknown throws, ENG-017), `Shape`, `Pose`, `ContactPoint{point, normal a->b, depth, weight}`, `CollisionLimits` (+ seam `face_manifold`), `PolytopeFace`, `polytope_faces`, `Aabb`, `bounds`, `broad_phase`, `collide(a, pa, b, pb, limits)`, `support` (face-manifold derivation in the header) |
-| `contact.hpp` | `ContactParameters{K_n, C_n, mu}`, `MaterialPair`, `Geometry` (neutral sizes, body -1 world), `ContactModel{geometries, default, pairs, exclusions, slip_velocity 1e-4, face_manifold seam}`, `contact_force` (weighted K_n, C_n; Stability derivation), `WeldAttachment`, `PayloadOutput` (derivations in the header) |
+| `contact.hpp` | `ContactParameters{K_n, C_n, mu}`, `MaterialPair`, `Geometry` (neutral sizes, body -1 world), `ContactModel{geometries, default, pairs, exclusions, slip_velocity 1e-4, face_manifold seam}`, `contact_force` (weighted K_n, C_n; Stability derivation), `ContactForce::applied` (the force the step applied), `WeldAttachment`, `weld_force` (`WeldForce`: a weld's start wrench, k, d and `applied`), `PayloadOutput` (derivations in the header, Force in the step) |
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
-| `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
+| `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header); `LumpedBeam::name`, `carried_joints` (the design's names, for errors) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `rope_step_force` (`RopeStepForce`: a segment's start pull, K and D blocks and the force the step applied, one place for all four), `validate_rope_parameters` (ENG-047, ADR 0016) |
-| `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag` (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
+| `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag`, `DragForce` (k, P, wind; `at(velocity)`: the start's force or the applied one; `generalized` and `damping`: what it puts in f and D) (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
 | `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, weight_scale, moment_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s; gravity scales W, M per kind from the subtrees, a kind at or below 1e4 eps of its own has nothing acting, scales floored at 1e-4 of it); derivation in the header (ENG-054; neutrality in the constrained tangent) |
 
 ## DynamicsProvider hooks
@@ -79,7 +79,7 @@ two-cycle holds the changed rows with their spring alone (`StepHealth::unilatera
 smooth block (the smooth step's LU reused when K or P is zero), COD of the (mu, y) Schur complement; positions backward
 Euler along every active row (P, friction rows included), Newmark across; rows in the step frame (end-pose
 points G B_e^T); a rigid row sets its coordinate and rate
-exactly; `record_unilateral` fills limit and lock impulses and `contacts` (end-state forces). Contact point identity
+exactly; `record_unilateral` fills limit and lock impulses and `contacts` (rows' impulse / h, what the step applied). Contact point identity
 within a step: pair plus the point on the moving body within a tenth of its half diagonal (`tier_key`; a point moving farther in a step is two rows for that step). Cost:
 two evaluations, one LU of S per step, one collision of the start pose per step (`tier_start_points_`); per pass one
 collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage. A step whose accepted set has an active row takes one more `evaluate_forces` at the accepted end and one more coupled
@@ -129,8 +129,8 @@ Air drag (ENG-053, section Air drag, `drag.hpp`): `MultibodyModel::air_density` 
 negative or non-finite: InvalidModelError naming the owner), `wind`; `Body::drag`; `Rope::drag_coefficient`, `diameter`
 (both or neither). `add_drag_terms` after the ropes: k = c(A(u_s)) abs(u_s), f -= k J^T u_s, D += k J^T J at the com
 (J the point Jacobian: world com velocity, a Free body included); a rope segment's cross flow at its mid point, J_m =
-(J_a + J_b) / 2, D += k J_m^T P J_m. Recorded reactions take the start-of-step drag (`drag_cache_`), unlike a rope's pull. Static start reads
-it through `evaluate` (wind only). Tier: the law at each evaluation point, D the tangent (`add_drag_tangent`
+(J_a + J_b) / 2, D += k J_m^T P J_m. Recorded reactions take what the step applied,
+-k P (v_1 - w) (`drag_cache_`, `DragForce::at`; the start's on the tier). Static start reads it through `evaluate` (wind only). Tier: the law at each evaluation point, D the tangent (`add_drag_tangent`
 in `evaluate_smooth`: + k J^T u_hat u_hat^T J; rope segments + k J_m^T r_hat r_hat^T J_m).
 Joint friction (ENG-014, ruling 38): `Joint.friction` per DOF (Revolute, Prismatic, Planar), `add_joint_friction`:
 c = F / max(|v_start|, `friction_slip_threshold`), f -= c v, D += c; creep v_s L / F published as `friction_creep`.
@@ -148,7 +148,8 @@ Constraints: block Gauss-Seidel (per-constraint pseudo-inverse of J A^-1 J^T) un
 cap `iteration_cap` (50) else `SolverNonConvergenceError`; then `projection_iterations` (3) Gauss-Newton
 min-norm steps; drift > `drift_threshold_m/_rad` (1e-6) throws `DriftError(t, cause, index)`.
 `step(integrator, state)`: steps, records `outputs()` (body pose and twists; joint `S^T f` and wrench; constraint
-impulse, force, errors; `contacts`; `payloads`), clears inputs.
+impulse, force, errors; `contacts`; `payloads`), clears inputs. `record_step_forces` puts contacts, drag and welds into the balance and the outputs as the step
+applied them: `ContactRecord`, `DragRecord`, `WeldRecord` hold each term's law, its map from v and its start rate from the last `evaluate`, read at the solved velocity (`SolvedStep`; brief M9-E2).
 Inputs: `set_generalized_forces(tau)`, `apply_body_wrench(body, torque, force)` world-aligned at the com.
 Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offset(b)`.
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
@@ -192,7 +193,8 @@ spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with
 = g F, the torque the shaft must supply along its + axis (PHY-033; `couple()` keeps the applied sign -g F internally);
 `power_flow` not for per-step energy bookkeeping. Slip offsets move only in `step()`.
 
-Static start (ENG-054, `src/static_start.cpp`): `static_start(state)` moves state to the static
+Static start (ENG-054, `src/static_start.cpp`): `static_start(state)` (`solve_static_start`, and with ropes once more with
+each iterate's taut set held through its differences where that finds none; header Ropes) moves state to the static
 equilibrium of its pose with the model, pending inputs and drives as they stand (v = 0, t unchanged); pseudo steps
 (H + s^2 K_t) w = s r at v = 0, dq = s w, K_t = K + the central-difference geometric part; per iterate (header Neutrality): noise nu measured from D's antisymmetry, T = K_t without entries within nu, J = loop rows plus the
 limit/lock rows `solve_constraints` takes as active, blocks = strongly connected sets of T, H and J solved in
@@ -200,14 +202,15 @@ dependency order (a balanced, undriven block takes no step), per block Z = null(
 of Z^T T Z within nu (JacobiSVD of K_r; one nu for all entry kinds, the limit in the header): unloaded ones take a zero step, a loaded one keeps H / s^2 and is "unsupported" at the exit;
 accepted when the trapezoid energy change is negative (s doubles, or jumps to 1e3 s), else s quarters; carried loads
 at each iterate's static value while `carried_ready_` is false; dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
-`SolverNonConvergenceError` naming `coordinate_label(dof)` ("body b (name) dof d (velocity index i)"), state unchanged.
+`SolverNonConvergenceError` naming `start_label(dof)` ("body b (name) dof d (velocity index i)", a rope's node by the rope's name) and `slack_ropes_at` the start pose, state unchanged.
 Across platforms: agreement within the tolerance, not bit identity; == only where no step reaches a coordinate (header Determinism).
 Not called by `step()`: a run without it is bit-identical. Active limit rows at the converged point set their coordinate
 to the bound exactly. `hold(state, h)`: the held first step of a static start (v = 0, pose kept, t += h, outputs the
 pose's at rest by inverse dynamics with zero accelerations, no impulses; counts as a step; inputs cleared).
 Members (ENG-030): `outputs().members` per `model.members`, support-on-member wrench at x = 0 and x = L, moments about
 the end point, member root frame axes, from the step's start state like `joints`.
-Carried joints (ENG-052, ruling 63): `LumpedBeam::carried` child bodies of the member's parent (validated at
+Carried joints (ENG-052, ruling 63; the refusal at the first step is `CarriedLagError`, `subject()` and `numbers()`; `carried_start_taken(state, h)` asks
+the same check for another step length on a copy; it is not monotone in h): `LumpedBeam::carried` child bodies of the member's parent (validated at
 construction: in range, not a member body or roller, one member each). Load = -(previous step's `reaction_wrench`), the
 first step's from Newton-Euler at the start state with zero accelerations (`static_carried_loads`). Rerouted: only F . y
 and M_p . z (member frame, ruling 65); axial, out-of-plane and torsion stay on the parent. Force by the lever rule onto
@@ -266,15 +269,23 @@ step start. Taut set (rope.hpp header, ruling 87): within a step a segment is ta
 end-of-step length is >= rest; `step()` re-solves from the start with the set read from the end until two agree
 (cap `iteration_cap` solves, then `SolverNonConvergenceError`, state restored; `outputs().rope_passes`); a segment
 going taut in the step pulls k (d - l) affine, no damper until a step starts taut; a rope that stays taut: 1 pass, bit-identical;
-recorded reactions (rope.hpp "Force in the step"): `record_outputs(.., RopeReading::AsApplied)` takes each segment's
+a set that comes back (rope.hpp "A set that comes back", brief M9-E3; `rope_next_set`, `rope_set_returned`, both reading `rope_returns_` and
+`rope_judged_`, step-scoped): from return 1 the segments that differed judged by e' = e0 + h n . u with a dead band, from 2 without their T / d term
+(`rope_segment_pull`), from 3 one flip a pass, lowest first; `next_taut_set` the decision alone; `rope_return_cap` (4096) solves a settle, then the error names rope and segments; `outputs().rope_returns` in the step;
+energy from nothing (rope.hpp, brief M9-E3; `weigh_ropes` after the solve, before anything is recorded): `RopeOutput::energy_share` = made / E, E the energy
+of the rope's own motion and stretch (`rope_motion_energy`, an end's mass from `rope_end_mass`; `fixed_to_world`: no common motion), a body's loss shared by its
+ropes' pulls; `turn` (segments that pull), `set_returned`; a run whose set has come back ends (`UnresolvedStepError`, `Rope::name`) at the first step with a
+share over `rope_energy_limit` (0.1) behind it or at hand; one in which none came back goes on, the adapter's `rope_record()` reports it (PHY-041);
+recorded reactions (rope.hpp "Force in the step"): `record_outputs(.., ForceReading::AsApplied)` takes each segment's
 force as the step applied it, T n + c n n^T (u_1 - u_0) + h S u_1, u_1 at the solved velocity before a Free root's carry
-(`SolvedStep`, one kinematics pass more a step, 0.8 % of G9's engine time), and the attachment's torque at the solved rate
+(`SolvedStep`, one kinematics pass more a step), and the attachment's torque at the solved rate
 (`SwingMap`: that rate and its Jacobian in D), so a free joint reads 0 and a hanger m (a - g), but for a Free load's step from rest (ENG-011); the held step and the
-second-order tier keep the start force (`AtStart`); payload weld, contact and drag are the start's; `RopeOutput::tension` is the end state's law;
+second-order tier keep the start force (`AtStart`; the tier's contacts are its rows' impulse / h); payload weld, contact and drag as applied too (contact.hpp, drag.hpp); `RopeOutput::tension` is the end state's law;
 top attachment damping and friction (spherical joint torque, in D); `set_rope_rest_length(r, L)` (winch);
 `outputs().ropes` per segment tension, max, load end, `snatch_omega_h` = sqrt(EA / (L M)) h (flag above 0.2:
-first snatch peak about 15 % low); snap: end-of-step tension
-over `breaking_tension` releases `to_body` from the next step, event `RopeSnapped`, only in steps starting at or after
+first snatch peak about 15 % low); snap (rope.hpp "Snap"): the step whose applied force along a segment, F . n of the
+recorded reading (`rope_pulls`, filled by `record_outputs`; the start's on the tier and in a held step), first exceeds
+`breaking_tension` releases `to_body` from the next step, event `RopeSnapped` with that force, only in steps starting at or after
 `MultibodyConfig::rope_snap_evaluation_start` (s, default 0; document key `rope_snap_evaluation_start`); before it
 the exceedance is held, `RopeOutput::held_tension` the largest since load (INT-031, ruling 75).
 Ruling 21: swing and belt modes go through K, so they integrate as backward Euler: with x = omega h the mode loses
@@ -305,9 +316,9 @@ GJK separating within tolerance, flat Minkowski difference); GJK/EPA cap exhaust
 `SolverNonConvergenceError` (rethrown by `evaluate` with the step time).
 Provider: `set_contact_model(ContactModel)` validates (planes only on the world); `evaluate` adds per contact
 G^T F, G^T K_s G, G^T D_s G (G = J_b(p) - J_a(p)); same-body and excluded pairs and depth-0 manifold points skipped; `contacts(q, v)`;
-`outputs().contacts` at the step's start state, force on body a; joint outputs include contact and weld loads.
+`outputs().contacts`: place and depth at the step's start, force on body a as the step applied it (a pull below h K_n u, u the opening rate, in the one step a contact opens); joint outputs include contact and weld loads.
 Payload (ENG-035): `set_body_mass(b, m)` (inertia scaled), `set_attachment(body, carrier, attached, q, f = 1 kHz)`
-weld as implicit 6-DOF spring-damper at the payload com captured from q; `set_weld_gains(body, WeldGains{stiffness, damping, rotational_stiffness, rotational_damping})` gives the held weld explicit gains (rotational tensors in the body frame, R K R^T; finite, k > 0, c >= 0, symmetric, K positive definite, C positive semidefinite, else InvalidModelError; no held weld throws; an attach resets them; INT-030's composite weld: block-diagonal, coupled modes damped down to ratio 1 / sqrt(2), a step peaks at most 1.208 times static); `attachments()`, `outputs().payloads`.
+weld as implicit 6-DOF spring-damper at the payload com captured from q; `set_weld_gains(body, WeldGains{stiffness, damping, rotational_stiffness, rotational_damping})` gives the held weld explicit gains (rotational tensors in the body frame, R K R^T; finite, k > 0, c >= 0, symmetric, K positive definite, C positive semidefinite, else InvalidModelError; no held weld throws; an attach resets them; INT-030's composite weld: block-diagonal, coupled modes damped down to ratio 1 / sqrt(2), a step peaks at most 1.208 times static); `attachments()`, `outputs().payloads` (the weld's force as the step applied it).
 Attach and mass
 change push `PayloadAttached` / `PayloadMass` into the next step's `outputs().events`; release (attached false) goes
 through `release_load(Payload, body)`: `LoadReleased`, index the carrier left; no held weld throws.
@@ -328,7 +339,7 @@ Planar bending about root z; two-axis bending plus torsion: next tier. Derivatio
 
 Unit: `mechsim_engine_tests`. Reference: `mechsim_engine_reference`, `ctest -L reference`. Contact helpers:
 `tests/contact_helpers.hpp`; energy oracle `tests/energy_helpers.hpp` (`mechanical_energy`); carried rigs and the
-lever-rule chain value `tests/carried_helpers.hpp`. Spec tolerances by row: `tests/spec_tolerances.hpp`.
+lever-rule chain value `tests/carried_helpers.hpp`; the balance of a step's recorded forces `tests/reaction_helpers.hpp` (`watch_balance`). Spec tolerances by row: `tests/spec_tolerances.hpp`.
 
 ## Conventions
 
@@ -345,18 +356,18 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | EPA | src/collision.cpp | 589 |
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
-| Helpers | src/multibody_provider.cpp | 46 |
-| Construction | src/multibody_provider.cpp | 329 |
-| Kinematics | src/multibody_provider.cpp | 438 |
-| Dynamics | src/multibody_provider.cpp | 568 |
-| Transmissions | src/multibody_provider.cpp | 911 |
-| Constraints | src/multibody_provider.cpp | 1113 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1389 |
+| Helpers | src/multibody_provider.cpp | 49 |
+| Construction | src/multibody_provider.cpp | 338 |
+| Kinematics | src/multibody_provider.cpp | 447 |
+| Dynamics | src/multibody_provider.cpp | 577 |
+| Transmissions | src/multibody_provider.cpp | 904 |
+| Constraints | src/multibody_provider.cpp | 1106 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1382 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 3037 |
-| Inputs and outputs | src/multibody_provider.cpp | 3136 |
-| Joint backlash | src/multibody_provider.cpp | 3215 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3806 |
+| Air drag | src/multibody_provider.cpp | 3352 |
+| Inputs and outputs | src/multibody_provider.cpp | 3459 |
+| Joint backlash | src/multibody_provider.cpp | 3538 |
+| Second-order tier hooks | src/multibody_provider.cpp | 4189 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
@@ -373,15 +384,24 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 43 |
 | Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 105 |
 | ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 195 |
-| Chain construction | tests/test_rope.cpp | 36 |
-| Tension law | tests/test_rope.cpp | 141 |
-| Attachment damping and friction | tests/test_rope.cpp | 190 |
-| Winch and slack | tests/test_rope.cpp | 245 |
-| Snap | tests/test_rope.cpp | 287 |
-| Snap evaluation start | tests/test_rope.cpp | 346 |
-| Snap evaluation start by step count | tests/test_rope.cpp | 459 |
-| Release and payload mass | tests/test_rope.cpp | 502 |
-| Recorded reactions with a rope (brief M8-E1) | tests/test_rope_reaction.cpp | 31 |
+| Chain construction | tests/test_rope.cpp | 37 |
+| Tension law | tests/test_rope.cpp | 142 |
+| Attachment damping and friction | tests/test_rope.cpp | 191 |
+| Winch and slack | tests/test_rope.cpp | 246 |
+| Snap | tests/test_rope.cpp | 288 |
+| Snap evaluation start | tests/test_rope.cpp | 351 |
+| Snap evaluation start by step count | tests/test_rope.cpp | 464 |
+| Release and payload mass | tests/test_rope.cpp | 507 |
+| Recorded reactions with a rope (brief M8-E1) | tests/test_rope_reaction.cpp | 32 |
+| Snap on the applied force (brief M9-E3) | tests/test_rope_reaction.cpp | 780 |
+| A set that comes back (brief M9-E3) | tests/test_rope_taut.cpp | 381 |
+| Energy from nothing (brief M9-E3) | tests/test_rope_taut.cpp | 771 |
+| Applied weld force (brief M9-E2) | tests/test_applied_reaction.cpp | 120 |
+| Applied contact force | tests/test_applied_reaction.cpp | 291 |
+| Applied drag | tests/test_applied_reaction.cpp | 464 |
+| Applied forces together | tests/test_applied_reaction.cpp | 556 |
+| Landing on a travel limit | tests/test_applied_reaction.cpp | 677 |
+| Idle weld, contact and drag | tests/test_applied_reaction.cpp | 891 |
 | Rest on a flank | tests/test_joint_backlash.cpp | 98 |
 | Crossing the gap | tests/test_joint_backlash.cpp | 153 |
 | The flank pushes and cannot pull | tests/test_joint_backlash.cpp | 295 |

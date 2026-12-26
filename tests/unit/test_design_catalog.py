@@ -33,6 +33,7 @@ from mechsim.design.schema import (
 )
 from mechsim.design.step import StepError
 from mechsim.design.step.document import _part
+from mechsim.facade.files import Entry, told_once
 from mechsim.facade.live import Batch, Subscription
 from mechsim.facade.service import Facade, FacadeError, default_services
 from mechsim.integrity.fea_import import import_results
@@ -591,6 +592,45 @@ def test_what_is_wrong_with_a_parts_file_is_told_in_its_entry_alone(
     assert _told(Path("design.yaml"), parts) == [f"design.yaml: catalog: {parts} {says}", *own]
 
 
+@pytest.mark.req("FAC-010", "DES-058")
+def test_what_a_run_refuses_of_a_design_is_told_in_its_entry_and_not_again_in_its_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A design that loads and that no case can run: its lines once, for its file, and for each case the file's name.
+    A case alone tells them all, a line its own value causes stays with it, and so does everything of a design file
+    that the command does not name."""
+    design, case = machine(tmp_path)
+    second = case.with_name("L3.yaml")
+    second.write_text(case.read_text(encoding="utf-8").replace('"L2"', '"L3"'), encoding="utf-8")
+    data = json.loads(design.read_text(encoding="utf-8"))
+    data["firmware"] = {**data.get("firmware", {}), "path": "no_such_tree"}
+    data["firmware"].pop("state_codes", None)
+    design.write_text(json.dumps(data), encoding="utf-8")
+    own = _told(design)
+    assert len(own) >= 2
+    lines = [line.removeprefix(f"{design}: ") for line in own]
+    name = data["name"]
+    assert _told(case, design=design) == [f"{case}: design '{name}': {line}" for line in lines]
+    says = f"design: {design} is refused by a run, as said of the file itself"
+    assert _told(case, design, second, design=design) == [f"{case}: {says}", *own, f"{second}: {says}"]
+    monkeypatch.chdir(design.parent)
+    brief = "design: design.yaml is refused by a run, as said of the file itself"
+    assert _told(case, Path("design.yaml"), design=design)[0] == f"{case}: {brief}"
+    entries: list[Entry] = [
+        (design, "design", own),
+        (
+            case,
+            "case",
+            [f"{case}: design '{name}': {lines[0]}", f"{case}: design '{name}': another", f"{case}: end: x"],
+        ),
+        (second, "case", [f"{second}: design 'else': {lines[0]}"]),
+    ]
+    assert told_once(entries, [design.parent])[1:] == [
+        [f"{case}: {says}", f"{case}: design '{name}': another", f"{case}: end: x"],
+        [f"{second}: design 'else': {lines[0]}"],
+    ]
+
+
 @pytest.mark.req("FAC-010")
 def test_what_is_wrong_with_a_design_is_told_in_its_entry_and_not_again_in_its_cases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -728,7 +768,7 @@ def test_a_file_beside_no_design_or_one_without_the_field_reads_what_it_is_given
 
 
 def _files(design: Path) -> tuple[tuple[str, bytes], ...]:
-    names = ("firmware/channels.h", "firmware/lever.c", PARTS)
+    names = ("firmware/channels.h", "firmware/lever.c", "integrity.yaml", PARTS)
     return tuple((name, (design.parent / name).read_bytes()) for name in names)
 
 
@@ -794,7 +834,7 @@ def test_a_file_edited_between_two_runs_is_the_second_runs(tmp_path: Path) -> No
 
 @pytest.mark.req("REC-030")
 def test_the_archives_own_files_in_a_new_folder_give_the_same_recording(tmp_path: Path) -> None:
-    """For a design whose other files (`integrity.yaml`, a materials override, STEP files) there are none of."""
+    """For a design with every kind of file: `test_design_files.py`."""
     archive = _run(*machine(tmp_path, integrity=False), tmp_path / "runs")
     home = tmp_path / "again" / "lever"
     home.mkdir(parents=True)
@@ -812,12 +852,13 @@ def test_the_archives_own_files_in_a_new_folder_give_the_same_recording(tmp_path
 def test_a_file_edited_while_the_run_goes_is_archived_as_it_ran(tmp_path: Path) -> None:
     design, case = machine(tmp_path)
     files, shown, ran = _files(design), design.read_bytes(), case.read_bytes()
+    built = [item for item in files if item[0] != "integrity.yaml"]
 
     class Edited(CoreDriver):
         def run(self, end: Any) -> Any:
             report = super().run(end)
             case.write_bytes(ran + b"\n")
-            for name, content in (("design.yaml", shown), *files):
+            for name, content in (("design.yaml", shown), *built):
                 (design.parent / name).write_bytes(content + b"\n")
             return report
 
@@ -915,10 +956,14 @@ def test_a_file_read_for_both_uses_must_be_the_same(tmp_path: Path) -> None:
     design = load_design(machine(tmp_path)[0])
     ((name, content),) = design_catalog_files(design)
     same: Any = SimpleNamespace(firmware_files=((name, content), ("firmware/a.c", b"a")))
-    assert _design_folder(design, same) == (("firmware/a.c", b"a"), (name, content))
+    assert _design_folder(design, same, {}) == (("firmware/a.c", b"a"), (name, content))
+    named = {"cad/a.step": b"s", "firmware/a.c": b"a"}
+    assert _design_folder(design, same, named) == (("cad/a.step", b"s"), ("firmware/a.c", b"a"), (name, content))
+    with pytest.raises(RunnerError, match=r"^firmware/a\.c: changed between"):
+        _design_folder(design, same, {"firmware/a.c": b"b"})
     other: Any = SimpleNamespace(firmware_files=((name, content + b"#"),))
     with pytest.raises(RunnerError, match=f"^{PARTS}: changed between"):
-        _design_folder(design, other)
+        _design_folder(design, other, {})
 
 
 @pytest.mark.req("REC-030")
@@ -949,9 +994,14 @@ def test_the_group_is_there_for_a_design_with_files_of_its_own_alone(tmp_path: P
 
 @pytest.mark.req("REC-030")
 @pytest.mark.parametrize(
-    "names", [["../a"], ["/a"], ["a//b"], ["a/./b"], ["a\\b"], [""], ["."], ["b", "a"], ["a", "a"], ["a\0b"]]
+    "names",
+    [
+        *(["../a"], ["/a"], ["a//b"], ["a/./b"], ["a\\b"], [""], ["."], ["b", "a"], ["a", "a"], ["a\0b"]),
+        *(["C:x"], ["D:/x"], ["x:stream"], ["a/x.yaml:stream"]),
+    ],
 )
 def test_the_archive_takes_paths_below_the_folder_alone(tmp_path: Path, names: list[str]) -> None:
+    """Below it on every system: Windows takes what is before a colon for a drive, and after it for a file's stream."""
     archive = _run(*machine(tmp_path, own=False, integrity=False), tmp_path / "runs")
     with RunArchive(archive) as run:
         identity = run.identity

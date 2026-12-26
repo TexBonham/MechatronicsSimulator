@@ -7,6 +7,7 @@ part by `instance:` (LIB-016). Runs are compared bit for bit."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 from collections.abc import Callable
@@ -46,6 +47,7 @@ from mechsim.testing.core_wiring import (
 )
 from mechsim.testing.runner import prepare, run_case, stepper_drives
 from mechsim.testing.schema import ROOT
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_library_user_copies import (
     USER,
     RefusedError,
@@ -653,9 +655,133 @@ def refused(folder: Path, kind: dict[str, Any], part: dict[str, Any]) -> str:
     path = write(folder / "mine.yaml", [kind], [part])
     with pytest.raises((RegistryError, CatalogError)) as raised:
         load_registry(CATALOG_DIR, folder)
-    assert validate_file(path, DESIGNS) == ("catalog", [str(raised.value)])
+    assert validate_file(path, DESIGNS) == ("catalog", str(raised.value).splitlines())
     assert str(path) in str(raised.value)
     return str(raised.value)
+
+
+def _wrong_version(kind: dict[str, Any]) -> None:
+    kind["version"] = "1"
+
+
+def _wrong_bound(kind: dict[str, Any]) -> None:
+    next(item for item in kind["parameters"] if item["name"] == "resolution")["minimum"] = 0.5
+
+
+def _wrong_direction(kind: dict[str, Any]) -> None:
+    next(pin for pin in kind["electrical"]["pins"] if pin["name"] == "out")["direction"] = "outwards"
+
+
+def _unknown_parameter(kind: dict[str, Any]) -> None:
+    kind["tiers"][0]["parameters"].append("weight")
+
+
+def _in_no_tier(kind: dict[str, Any]) -> None:
+    kind["parameters"].append({"name": "spare", "dimension": "[length]"})
+
+
+def _no_failure_modes(kind: dict[str, Any]) -> None:
+    kind["failure_modes"] = []
+
+
+def _holds_a_joint(kind: dict[str, Any]) -> None:
+    kind["acts_on"] = "joint"
+
+
+def _reads_a_payload(kind: dict[str, Any]) -> None:
+    kind["senses"]["targets"].append("payload")
+
+
+def _no_place(kind: dict[str, Any]) -> None:
+    kind["senses"]["required"].remove("position")
+
+
+def _twice_in_a_list(kind: dict[str, Any]) -> None:
+    kind["electrical"]["pins"].append(dict(kind["electrical"]["pins"][-1]))
+
+
+FAULTS: dict[str, tuple[Any, str]] = {
+    "version": (_wrong_version, "types.0.version: String should match pattern"),
+    "bound": (_wrong_bound, "parameter 'resolution' minimum: quantity must be a string with a unit, got 0.5"),
+    "direction": (_wrong_direction, "types.0.electrical.pins.{pin}.direction: Input should be 'input', 'output'"),
+    "unknown parameter": (
+        _unknown_parameter,
+        "types.0: type 'mine' tier 'ideal' references unknown parameter 'weight'",
+    ),
+    "no tier": (_in_no_tier, "types.0: type 'mine' parameter 'spare' belongs to no tier"),
+    "failure modes": (
+        _no_failure_modes,
+        "types.0: sensor type 'mine' must list the failure modes it supports under 'failure_modes', of stuck, noisy, "
+        "dropped, forced_level",
+    ),
+    "declaration": (_holds_a_joint, "types.0: type 'mine' declares 'acts_on', which only a type of category 'safety'"),
+    "target": (_reads_a_payload, "the file states target 'payload' under 'senses', which the built-in does not read"),
+    "field": (_no_place, "which needs field 'position' among 'required' under 'senses'"),
+    "twice": (_twice_in_a_list, "types.0: duplicate type 'mine' pin "),
+}
+
+
+@pytest.mark.req("LIB-007", "LIB-008")
+@pytest.mark.parametrize("count", [1, 2, 3, len(FAULTS)])
+def test_every_fault_of_a_type_is_told_in_one_pass(tmp_path: Path, count: int) -> None:
+    """Fields of a wrong form, parts of the entry that do not fit together, and what its built-in reads of it, in every
+    choice of so many. Each is told, and nothing else: what cannot be read is not missing."""
+    path = tmp_path / "mine.yaml"
+    for names in itertools.combinations(FAULTS, count):
+        kind, part = on_built_in(LIMIT_SWITCH)
+        place = [pin["name"] for pin in kind["electrical"]["pins"]].index("out")
+        for name in names:
+            FAULTS[name][0](kind)
+        write(path, [kind], [part])
+        with pytest.raises((RegistryError, CatalogError)) as raised:
+            default_registry().joined([path])
+        lines = str(raised.value).splitlines()
+        said = [FAULTS[name][1].replace("{pin}", str(place)) for name in names]
+        for text in said:
+            assert len([line for line in lines if text in line]) == 1, (text, lines)
+        assert [line for line in lines if not any(text in line for text in said)] == [], names
+        if {"target", "field"} <= set(names):
+            count -= 1
+        assert len(lines) == count, "one line has all the built-in reads otherwise"
+        count = len(names)
+    assert validate_file(path, DESIGNS) == ("catalog", lines)
+
+
+@pytest.mark.req("LIB-007", "LIB-008")
+def test_a_types_fault_does_not_hide_its_parts_or_another_types(tmp_path: Path) -> None:
+    first, part = on_built_in(LIMIT_SWITCH)
+    second = {**json.loads(json.dumps(first)), "name": "other"}
+    _no_place(first)
+    second["plugin"] = {"cpp": "incremental_encoder"}
+    part["values"]["weight"] = "1 kg"
+    path = write(tmp_path / "mine.yaml", [first, second], [part])
+    kind, lines = validate_file(path, DESIGNS)
+    assert kind == "catalog"
+    assert len(lines) == 3, lines
+    assert "type 'mine' names the C++ built-in 'limit_switch', which needs field 'position'" in lines[0]
+    assert "type 'other' names the C++ built-in 'incremental_encoder'" in lines[1]
+    assert "part 'mine_1' " in lines[2]
+
+
+@pytest.mark.req("LIB-007")
+@pytest.mark.parametrize("section", ["mechanical", "electrical", "ratings", "thermal", "plugin", "parameters", "tiers"])
+@pytest.mark.parametrize("wrong", ["absent", "a word", "empty"])
+def test_a_type_without_a_section_is_told_of_it_and_of_what_else_is_wrong(
+    tmp_path: Path, section: str, wrong: str
+) -> None:
+    """Nothing the missing section would hold is said to be missing."""
+    kind, part = on_built_in(LIMIT_SWITCH)
+    _holds_a_joint(kind)
+    if wrong == "absent":
+        del kind[section]
+    elif wrong == "a word":
+        kind[section] = "none"
+    else:
+        kind[section] = type(kind[section])()
+    lines = refused(tmp_path, kind, part).splitlines()
+    declared = [line for line in lines if "declares 'acts_on'" in line]
+    assert len(declared) == 1, lines
+    assert all(f"types.0.{section}" in line for line in lines if line not in declared), lines
 
 
 SENSOR_ROWS = ("resolution", "noise", "delay", "sample_rate")
@@ -823,7 +949,8 @@ def test_a_catalog_made_without_the_check_still_ends_in_an_error_and_never_a_def
     data["types"][0]["plugin"] = {"cpp": "warp"}
     write(tmp_path / "catalog" / "user.yaml", data["types"], data["parts"])
     with pytest.raises(
-        RefusedError, match="has no signal-layer model: no C\\+\\+ built-in is named 'warp'; known: brake"
+        RefusedError,
+        match=r"names 'warp' under 'plugin.cpp', and there is no C\+\+ built-in of that name: write one",
     ):
         outcome(scene, load_registry(CATALOG_DIR, tmp_path / "catalog"), tmp_path / "run")
 
@@ -844,6 +971,8 @@ def test_a_users_tier_its_built_in_reads_nothing_of_is_said_not_to_be_evaluated(
     wiring = built.wiring.model_copy(update={"instances": (mine,)})
     lines = tier_approximations(built.model_copy(update={"wiring": wiring}), registry)
     assert lines == [f"{motor.name}: tier windings of mine is not evaluated; results are tier behavioral's"]
+    assert_plain(lines[0])
+    assert "`tier: windings`, which is not simulated: results are those of `behavioral`" in lines[0].plain.printed()
 
 
 def test_the_helper_leaves_a_shipped_type_as_it_is() -> None:

@@ -20,6 +20,7 @@ from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.native.translate import Scheme, driven_mode_lines, scheme_mode, translate
 from mechsim.physics.neutral import PhysicsModel
 from tests.reference.gear_support import G, brake, built, controlled, geared_design, model_of
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_native_translation import model_of as neutral_model
 from tests.unit.test_native_translation import pendulum_data, slider
 
@@ -148,6 +149,7 @@ def test_the_report_says_what_a_backlash_acts_on() -> None:
     assert len(driven) == 1
     assert "joint 'cart_joint' DOF 0: backlash 0.01 m between the joint's drive and its body" in driven[0]
     assert "within 0.005 m of the drive's rest" in driven[0]
+    assert_plain(driven[0])
     geared = model_of(
         _with_play(geared_design(0.5, 0.2, False, gear={"backlash": f"{OWN_BAND} rad"}), "swing", f"{PLAY} rad")
     )
@@ -155,11 +157,15 @@ def test_the_report_says_what_a_backlash_acts_on() -> None:
     assert len(series) == 1
     assert "joint 'swing' DOF 0: backlash 0.01 rad in series with transmission 'gear'" in series[0]
     assert "one dead band of 0.014 rad" in series[0]
+    assert_plain(series[0])
+    assert f"as one gap of {math.degrees(0.014):.3g} degrees" in series[0].plain.printed()
     shaft = model_of(_with_play(geared_design(0.5, 0.2, False), "shaft_spin", f"{PLAY} rad"))
     lines = _lines(translate(shaft, step=STEP).report)
     assert len(lines) == 1
     assert "between the joint's drive and its body" in lines[0]
     assert "belongs on the transmission or the driven joint" in lines[0]
+    assert_plain(lines[0])
+    assert "between the motor and the motor's own shaft" in lines[0].plain.printed()
 
 
 @pytest.mark.req("PHY-040")
@@ -180,6 +186,8 @@ def test_a_backlash_nothing_drives_is_accepted_with_a_line_and_has_no_effect() -
     assert all("has no effect" in line for line in planar)
     assert "0.001 m" in planar[0]
     assert "0.02 rad" in planar[1]
+    for line in (*lines, *planar):
+        assert_plain(line)
 
 
 @pytest.mark.req("PHY-040")

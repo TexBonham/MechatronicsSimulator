@@ -5,6 +5,7 @@
 # 0x05, a lone carriage return, a trigraph that makes "#", a backslash or takes away a quote, a header name that hides a
 # comment opener, a comment left open, and the system_header pragma. Run as:
 #   cmake -DAPP_ROOT=<dir> -DBOARD_HEADER=<board_interface/mechsim_board.h> [-DFILES=<a;b>] [-DBOARD_ROOT=<dir>] -P <this>
+# `mechsim/builder/include_rule.py` is the same rule for `mechsim validate`: a change to either is made to both.
 cmake_minimum_required(VERSION 3.28)
 
 if(NOT DEFINED APP_ROOT)

@@ -7,8 +7,8 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Directory | Tier |
 |---|---|
 | `unit/` | Per-module |
-| `reference/` | Analytical reference; named tolerances in `reference/spec_tolerances.py` |
-| `acceptance/` | G1-G16 plus pendulum; `test_user_machine.py` (ACC-055): the user's own lift, `fixtures/lift/`, outside the repository from the command line, about 8 s; `unit/test_design_guide.py` reads the same lift for the guide's lines and quantities |
+| `reference/` | Analytical reference; named tolerances in `reference/spec_tolerances.py`; `test_user_copies.py` (LIB-008): each Python reference test that cites LIB-021, run again on a user's copy of its type, about 20 s; a new one joins through its docstring's "LIB-021: `type`" |
+| `acceptance/` | G1-G16 plus pendulum; `test_user_machine.py` (ACC-055): two machines of users, `fixtures/lift/` and `fixtures/turntable/`, outside the repository from the command line, one `Machine` entry each with its hand numbers, about 12 s; the turntable on the emulated chip too (marker `renode`); `test_jib_arm.py` (ACC-056): `fixtures/jib/`, what its report advises runs, about 30 s; `test_screw_carriage.py` (ACC-057): `fixtures/carriage/`, what its report advises leads to a motor that by hand keeps every step, about 45 s; `unit/test_design_guide.py` reads the lift for the guide's lines and quantities |
 | `invariant/` | Import boundaries, schemas, determinism |
 
 ## Markers
@@ -44,6 +44,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   the four entry points (a stated allow-list aside) with no function pointer, no `firmware/app/` source names an
   interrupt, and the native shim calls the tick once with no thread, signal or timer; each check has its caught
   forms.
+- A new approximation line needs a plain text (SCO-013): `unit/run_lines_support.py` `assert_plain(line)` holds its rules (two sentences, no requirement or ruling, no formula, 240 characters printed).
 - `@pytest.mark.cad`: needs the extra `mechsim[cad]` (STEP import); `unit/step_support.py` `require_cad()` skips naming
   the extra, or fails under `MECHSIM_REQUIRE_CAD=1` (CI job `python-cad`, INV-020); fixtures are OCP primitives
   written to STEP (`write_step`, `box`, `cylinder`, `torus`, `l_section`, `compound`, `face_only`, `transformed`,
@@ -155,29 +156,29 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Fault routing through the driver | unit/test_runner.py | 791 |
 | Overrides and part substitution | unit/test_runner.py | 835 |
 | Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1011 |
-| Statistics | unit/test_scoring.py | 84 |
-| Criteria | unit/test_scoring.py | 184 |
-| Cases and errored runs | unit/test_scoring.py | 606 |
-| Suites, report, baselines | unit/test_scoring.py | 642 |
+| Statistics | unit/test_scoring.py | 93 |
+| Criteria | unit/test_scoring.py | 193 |
+| Cases and errored runs | unit/test_scoring.py | 615 |
+| Suites, report, baselines | unit/test_scoring.py | 713 |
 | Damped settle, structural criteria, crossings, variations (brief R) | unit/test_scoring.py | 861 |
-| Shipped examples | unit/test_test_case_schema.py | 120 |
-| Header | unit/test_test_case_schema.py | 182 |
-| Open parameters | unit/test_test_case_schema.py | 332 |
-| Initial state | unit/test_test_case_schema.py | 393 |
-| Commands | unit/test_test_case_schema.py | 570 |
-| Faults | unit/test_test_case_schema.py | 642 |
-| End condition | unit/test_test_case_schema.py | 808 |
-| Criteria | unit/test_test_case_schema.py | 858 |
-| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1186 |
-| Suite file | unit/test_test_case_schema.py | 1308 |
-| Files | unit/test_test_case_schema.py | 1378 |
-| Fixtures and helpers | unit/test_record.py | 57 |
-| Body, joint and contact channels | unit/test_record.py | 83 |
-| Named signal checks | unit/test_record.py | 145 |
-| Actuators, joints and payloads | unit/test_record.py | 174 |
-| Index columns and writer labels | unit/test_record.py | 264 |
-| Archive format version | unit/test_record.py | 347 |
-| Controller state and fault log | unit/test_record.py | 384 |
+| Shipped examples | unit/test_test_case_schema.py | 122 |
+| Header | unit/test_test_case_schema.py | 184 |
+| Open parameters | unit/test_test_case_schema.py | 334 |
+| Initial state | unit/test_test_case_schema.py | 395 |
+| Commands | unit/test_test_case_schema.py | 615 |
+| Faults | unit/test_test_case_schema.py | 687 |
+| End condition | unit/test_test_case_schema.py | 853 |
+| Criteria | unit/test_test_case_schema.py | 903 |
+| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1267 |
+| Suite file | unit/test_test_case_schema.py | 1389 |
+| Files | unit/test_test_case_schema.py | 1459 |
+| Fixtures and helpers | unit/test_record.py | 66 |
+| Body, joint and contact channels | unit/test_record.py | 92 |
+| Named signal checks | unit/test_record.py | 154 |
+| Actuators, joints and payloads | unit/test_record.py | 183 |
+| Index columns and writer labels | unit/test_record.py | 273 |
+| Archive format version | unit/test_record.py | 356 |
+| Controller state and fault log | unit/test_record.py | 393 |
 | Stepper and estop catalog entries | unit/test_library_catalog.py | 26 |
 | Milestone 2 catalog types (LIB-019, LIB-025, LIB-026, LIB-027) | unit/test_library_catalog.py | 47 |
 | Parametrized case builders | unit/test_library_catalog.py | 184 |
@@ -186,26 +187,26 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Milestone 3 structural types (LIB-020, LIB-030) | unit/test_library_catalog.py | 571 |
 | Clients reach the simulator only through the facade | unit/test_facade_service.py | 73 |
 | validate, run, suite, replay (FAC-010) | unit/test_facade_service.py | 114 |
-| Run errors (FAC-014) | unit/test_facade_service.py | 428 |
-| Replay: series, events, values (FAC-008, FAC-011) | unit/test_facade_service.py | 456 |
-| Decimation rule (FAC-007, FAC-018) | unit/test_facade_service.py | 537 |
-| Live streaming (FAC-006, FAC-007) | unit/test_facade_service.py | 573 |
-| Facade run equals runner run (FAC-015, FAC-007) | unit/test_facade_service.py | 693 |
-| Files (FAC-017) | unit/test_facade_service.py | 718 |
+| Run errors (FAC-014) | unit/test_facade_service.py | 455 |
+| Replay: series, events, values (FAC-008, FAC-011) | unit/test_facade_service.py | 483 |
+| Decimation rule (FAC-007, FAC-018) | unit/test_facade_service.py | 564 |
+| Live streaming (FAC-006, FAC-007) | unit/test_facade_service.py | 600 |
+| Facade run equals runner run (FAC-015, FAC-007) | unit/test_facade_service.py | 720 |
+| Files (FAC-017) | unit/test_facade_service.py | 745 |
 | Overlays (VIE-010, VIE-011) and the cursor's carried time (VIE-009) | unit/test_facade_service.py | 755 |
-| Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 843 |
-| Fixtures and helpers | acceptance/test_acc_stubs.py | 40 |
-| ACC-001 to ACC-008 | acceptance/test_acc_stubs.py | 107 |
-| Refusal helpers | acceptance/test_acc_stubs.py | 238 |
-| ACC-009 to ACC-024 | acceptance/test_acc_stubs.py | 260 |
-| ACC-025 to ACC-028 | acceptance/test_acc_stubs.py | 534 |
-| ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 1099 |
-| G16, motor sizing (ACC-031, ACC-032, LIB-017) | acceptance/test_acc_stubs.py | 1469 |
-| In motion, evaluation start 0 (ACC-032, rulings 93, 95) | acceptance/test_acc_stubs.py | 1904 |
-| ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2099 |
-| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2156 |
-| PHY-016 | acceptance/test_acc_stubs.py | 2756 |
-| Native references (ACC-037, ACC-039 to ACC-043) | acceptance/test_acc_stubs.py | 2759 |
+| Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 870 |
+| Fixtures and helpers | acceptance/test_acc_stubs.py | 46 |
+| ACC-001 to ACC-008 | acceptance/test_acc_stubs.py | 113 |
+| Refusal helpers | acceptance/test_acc_stubs.py | 244 |
+| ACC-009 to ACC-024 | acceptance/test_acc_stubs.py | 266 |
+| ACC-025 to ACC-028 | acceptance/test_acc_stubs.py | 540 |
+| ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 1252 |
+| G16, motor sizing (ACC-031, ACC-032, LIB-017) | acceptance/test_acc_stubs.py | 1622 |
+| In motion, evaluation start 0 (ACC-032, rulings 93, 95) | acceptance/test_acc_stubs.py | 2057 |
+| ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2252 |
+| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2309 |
+| PHY-016 | acceptance/test_acc_stubs.py | 2909 |
+| Native references (ACC-037, ACC-039 to ACC-043) | acceptance/test_acc_stubs.py | 2912 |
 
 Filled gantry: `test_builder_support.py`.
 

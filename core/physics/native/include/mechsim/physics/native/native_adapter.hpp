@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -85,6 +86,10 @@ struct CarriedMemberRecord {
 };
 struct CarriedRecord {
     std::vector<CarriedMemberRecord> members;
+    // Whether the engine's check of the carried loads takes `count` engine steps per adapter step (at least 1) at this
+    // run's start, asked of the engine with the first step's state and drives; empty before the first step and where no
+    // member carries (every count is then taken).
+    std::function<bool(int)> takes;
 };
 
 // Static start (ENG-054, PHY-038): requested by the document's `static_start` true. The first adapter step is held
@@ -136,6 +141,30 @@ struct TierRecord {
     double h = 0.0;
     double bias_bound = 0.0;
     bool balanced_start = false;
+};
+
+// What the run's report says of its ropes (PHY-041, PHY-036), per rope in document order, over the engine steps since
+// load: the steps its taut set came back in and the start time of the first (rope.hpp, A set that comes back); the
+// largest share of the energy of its own motion and stretch one step made from nothing, the start time of that step and
+// the most a segment that pulled turned in it (rad), and the steps above limit, the engine's rope_energy_limit
+// (rope.hpp, Energy from nothing); the engine's held tension, the largest force it did not let snap the rope before the
+// evaluation start (N, 0 without one). steps are the engine's steps, h the engine step (s). Shared like the other
+// records, reset by load.
+struct RopeReport {
+    std::int64_t returned_steps = 0;
+    double first_return = 0.0;
+    double share = 0.0;
+    double share_time = 0.0;
+    double turn = 0.0;
+    std::int64_t steps_over = 0;
+    double held_tension = 0.0;
+};
+
+struct RopeRecord {
+    std::int64_t steps = 0;
+    double h = 0.0;
+    double limit = 0.0;
+    std::vector<RopeReport> ropes;
 };
 
 // Own-engine adapter (PHY-020, ADR 0013, ADR 0014): MultibodyProvider stepped by SemiImplicitEuler. load() parses
@@ -195,6 +224,8 @@ public:
     [[nodiscard]] std::shared_ptr<const StaticStartRecord> static_start_record() const;
     // The integrator tier of this load and its run counts (PHY-038, PHY-039); reset by each load.
     [[nodiscard]] std::shared_ptr<const TierRecord> tier_record() const;
+    // What the report says of this load's ropes (PHY-041, PHY-036); reset by each load.
+    [[nodiscard]] std::shared_ptr<const RopeRecord> rope_record() const;
     // The contact activation line's numbers at this load's start pose (PHY-039 (6)); reset by each load.
     [[nodiscard]] std::shared_ptr<const ContactActivationRecord> contact_activation_record() const;
 
@@ -208,7 +239,9 @@ private:
     static void keep_scheme_decay(Engine& e);
     static void keep_efficiency_damping(Engine& e);
     static void keep_tier(Engine& e);
+    static void keep_ropes(Engine& e, double start);
     static void apply_static_start(Engine& e);
+    static void keep_carried_start(Engine& e, bool held);
 
     std::vector<std::string> supported_;
     std::unique_ptr<Engine> engine_;
@@ -217,6 +250,7 @@ private:
     std::shared_ptr<CarriedRecord> carried_record_ = std::make_shared<CarriedRecord>();
     std::shared_ptr<StaticStartRecord> static_start_record_ = std::make_shared<StaticStartRecord>();
     std::shared_ptr<TierRecord> tier_record_ = std::make_shared<TierRecord>();
+    std::shared_ptr<RopeRecord> rope_record_ = std::make_shared<RopeRecord>();
     std::shared_ptr<ContactActivationRecord> contact_record_ = std::make_shared<ContactActivationRecord>();
     kernel::PhysicsOutputs empty_;
 };

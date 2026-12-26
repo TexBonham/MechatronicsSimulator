@@ -1,11 +1,13 @@
 #include "mechsim/engine/rope.hpp"
 
+#include <Eigen/QR>
 #include <cmath>
 #include <cstddef>
 #include <string>
 
 #include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/multibody_model.hpp"
+#include "mechsim/engine/spatial.hpp"
 
 namespace mechsim::engine {
 
@@ -106,7 +108,8 @@ RopeSegment rope_segment(const Eigen::Vector3d& a, const Eigen::Vector3d& a_velo
     return out;
 }
 
-RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double stiffness, double damping) {
+RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double stiffness, double damping,
+                              bool transverse) {
     RopeStepForce out;
     double tension = stiffness * (segment.length - rest);
     if (segment.taut) {
@@ -116,7 +119,7 @@ RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double st
     out.start = tension * segment.direction;
     out.axial = segment.direction * segment.direction.transpose();
     out.stiffness = stiffness * out.axial;
-    if (tension > 0.0) {
+    if (transverse && tension > 0.0) {
         out.stiffness += (tension / segment.length) * (Eigen::Matrix3d::Identity() - out.axial);
     }
     return out;
@@ -125,6 +128,59 @@ RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double st
 Eigen::Vector3d RopeStepForce::applied(const Eigen::Vector3d& start_rate, const Eigen::Vector3d& solved_rate,
                                        double h) const {
     return start + damping * (axial * (solved_rate - start_rate)) + h * (stiffness * solved_rate);
+}
+
+std::vector<std::uint8_t> next_taut_set(const std::vector<SegmentVerdict>& segments, bool one_at_a_time) {
+    std::vector<std::uint8_t> out;
+    out.reserve(segments.size());
+    bool changed = false;
+    for (const SegmentVerdict& segment : segments) {
+        if (!segment.judged) {
+            out.push_back(segment.by_length);
+            continue;
+        }
+        std::uint8_t next = segment.in_set;
+        if (segment.stretch > segment.band) {
+            next = 1;
+        } else if (segment.stretch < -segment.band) {
+            next = 0;
+        }
+        if (next != segment.in_set && one_at_a_time) {
+            if (changed) {
+                next = segment.in_set;
+            }
+            changed = true;
+        }
+        out.push_back(next);
+    }
+    return out;
+}
+
+Eigen::Matrix3d rope_end_mass(double mass, const Eigen::Vector3d& arm, const Eigen::Matrix3d& inertia) {
+    const Eigen::Matrix3d cross = mass * spatial::skew(arm);
+    const Eigen::Matrix3d about_point = inertia - cross * spatial::skew(arm);
+    // Rank-revealing: a body without inertia about the arm has none about the point there either, and nothing to turn.
+    const Eigen::Matrix3d turning = about_point.completeOrthogonalDecomposition().solve(cross);
+    return mass * Eigen::Matrix3d::Identity() + cross * turning;
+}
+
+double rope_motion_energy(const std::vector<RopeMotionPoint>& points, bool held) {
+    Eigen::Vector3d common = Eigen::Vector3d::Zero();
+    if (!held) {
+        Eigen::Matrix3d mass = Eigen::Matrix3d::Zero();
+        Eigen::Vector3d momentum = Eigen::Vector3d::Zero();
+        for (const RopeMotionPoint& point : points) {
+            mass += point.mass;
+            momentum += point.mass * point.velocity;
+        }
+        common = mass.completeOrthogonalDecomposition().solve(momentum);
+    }
+    double energy = 0.0;
+    for (const RopeMotionPoint& point : points) {
+        const Eigen::Vector3d own = point.velocity - common;
+        energy += 0.5 * own.dot(point.mass * own);
+    }
+    return energy;
 }
 
 }  // namespace mechsim::engine

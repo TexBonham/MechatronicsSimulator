@@ -36,6 +36,7 @@ from mechsim.testing.driver import EndSpec, RunReport
 from mechsim.testing.runner import Services, prepare, run_case
 from mechsim.testing.schema import DESIGNS_ROOT
 from tests.reference.test_phy_native_beams import EI, beam_model, settle
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_record_support import finished, identity, synthetic_rows
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,7 +84,10 @@ def _belt(efficiency: float) -> dict[str, Any]:
 
 
 def _creep_lines(model: PhysicsModel) -> list[str]:
-    return [line for line in translate(model).report if "efficiency switch regularised" in line]
+    lines = [line for line in translate(model).report if "efficiency switch regularised" in line]
+    for line in lines:
+        assert_plain(line)
+    return [str(line) for line in lines]
 
 
 # ===== Creep line (PHY-031, rulings 44, 47) ==============================
@@ -240,6 +244,7 @@ def test_a_belt_released_from_rest_states_its_loss_energy_bound_once() -> None:
     assert energy > 0.0
     assert error > EFFICIENCY_LOSS_ERROR_LIMIT * energy
     (line,) = efficiency_damping_lines(_driven_model(_belt(0.95), (0.0, 1.0, 0.0)), values)
+    assert_plain(line)
     assert line.startswith("transmission 'belt': efficiency loss taken at each step's start coupling force")
     assert f"loss energy {energy:.6g} J from the evaluation start, wrong by at most {error:.6g} J" in line
     assert f"({error / energy:.4g} of it;" in line

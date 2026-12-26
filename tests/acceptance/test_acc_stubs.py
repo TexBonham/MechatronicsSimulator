@@ -23,6 +23,12 @@ from mechsim.builder.build import build
 from mechsim.cli import default_services, main
 from mechsim.design.schema import design_materials, load_design, shipped_materials
 from mechsim.design.urdf import XmlUrdfImporter, import_urdf
+from mechsim.integrity.beam import mount_stress
+from mechsim.integrity.checks.impact import FLAG as IMPACT_FLAG
+from mechsim.integrity.config import load_config
+from mechsim.integrity.inputs import run_inputs
+from mechsim.integrity.plugin import CheckRow
+from mechsim.integrity.service import IntegrityService
 from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
 from mechsim.scoring.score import CriterionResult, available_torque, score_run
@@ -1094,6 +1100,153 @@ def test_acc_028(gantry: dict[str, RunResult]) -> None:
     starts_inside = [event for event in events if event.kind == "motion_start" and first_start < event.time < first_end]
     assert starts_inside == []
     assert _refusals(result, 8.0, 13.0) >= 1
+
+
+# ===== Impact rows of the gantry (INT-011, brief M9-R2) =====================
+# What the impact check finds in G7, G9 and G12, held in bands from what happens in them. The check's factor 2, 50 N,
+# 20 ms and 20 ms, the brake's engage_delay t_b = 20 ms, the relay's 20 ms and the rope's damping are PLACEHOLDER
+# values (docs/gantry-team-inputs.md): with others these rows change and the bands with them, which are computed from
+# the values the run has.
+# The motor rail goes off at c (the press plus the relay's delay, or the loss itself) and the lift's motor lets go; the
+# spring-applied brake holds from c + t_b on, a tick h later at most.
+#   G7, G9: the lift hangs 5 cm up, so all that hangs on its belt, M = payload m + hook + carriage, falls until the
+#     brake holds, at v <= g (t_b + h), and is caught there: the first event is after c + t_b. The belt k_b takes at
+#     most F with F^2 / (2 k_b) = M v^2 / 2 + M g F / k_b + (m g)^2 / (2 k_r), the last term what the payload falls
+#     further by the stretch of its rope k_r: F = M g + sqrt((M g)^2 + k_b (M v^2 + (m g)^2 / k_r)).
+#     It is thrown up at v at most, flies 2 v / g and is caught again: the second event. The first catch lasts
+#     (pi + 2 atan(g / (v w))) / w, w^2 = k / M, at most as long as with belt and rope in series, 1 / k = 1 / k_b +
+#     1 / k_r, so the second rise begins by c + t_b + h + that + 2 v / g.
+#   G12: the lift stands at home, held by its motor d = 0.08 mm above its lower end stop (recorded). Without the motor
+#     it drops there, long before the brake, and the payload rings on its rope: a hook that only moves down, by d in
+#     all, changes the pull of an undamped load on it by at most k_r d (its answer to a motion u is k_r times the
+#     integral of u' cos w(t - s), at most k_r times that of |u'|). That bounds the rope's pull; the mount's load has
+#     the rail's own answer in it as well (recorded 24 N of rise for the rope's 22 N, both under k_r d = 28 N).
+#   An event's rise lies within the rise time R before it, and begins by c + t_b + h: by then the brake holds whatever
+#     caught the load. So it is dated in (c, c + t_b + h + R], and the next one after the window W.
+#   The stress of the mount goes with the load P on rail_x (its own weight apart, which adds a part that stays); the
+#     cart's position does not change in these milliseconds, and the rail's own modes, the carried bodies not riding on
+#     it (ENG-052), are some ten times above the ring. The load rings about its static value, so its peak is above that
+#     and at most 1 + dP / P times it: margin_s / (1 + dP / P) <= margin < margin_s, margin_s = strength / (factor x
+#     the static stress just before c).
+# So G12 is flagged by its load at rest alone: 4.536 kg at mid-span is 57 MPa in the mount, 114 of 150 MPa with the
+# factor, margin_s 1.32 below the 1.5 asked. In G7 and G9, 2 kg at 2.5 cm from the mount, margin_s is 5; that the
+# catch stays above 1.5 is a finding, not derived: the band reaches down to 1.2.
+IMPACT_TICK = 1e-3
+
+
+def _impact(
+    case: str, driver: CoreDriver, off: float
+) -> tuple[dict[str, list[CheckRow]], float, float, dict[str, float]]:
+    """The impact rows by subject, the static margin and the load P (N) on rail_x just before `off`, and the values the
+    bands are made of."""
+    prepared = prepare(GANTRY_CASES / f"{case}.yaml")
+    built = core_services().builder(prepared.design)
+    view = driver.recording()
+    found = IntegrityService()(built, prepared.case, view)
+    assert found is not None
+    (check,) = [item for item in found.checks if item.check == "impact"]
+    rows: dict[str, list[CheckRow]] = {}
+    for row in check.rows:
+        rows.setdefault(row.subject, []).append(row)
+        print(
+            f"{case} {row.subject}: event {dict(row.detail)['event_time']:.3f} s, peak {row.value / 1e6:.4g} MPa at "
+            f"{row.time:.3f} s, margin {row.margin.min:.4g} {row.flags}"
+        )
+    config = load_config(ROOT / "designs" / "gantry" / "integrity.yaml")
+    (parameters,) = [item for listed, _, item in config.entries() if listed.name == "impact"]
+    inputs = run_inputs(built, view, {}, tools=False)
+    joints = {joint.name: joint for joint in inputs.joints}
+    index = int(np.searchsorted(inputs.times, off - 0.5 * IMPACT_TICK))
+    mount = joints["rail_x_mount"]
+    factor = inputs.load_factor
+    section = inputs.member("rail_x").section
+    static = float(mount_stress(mount.force * factor, mount.moment * factor, section)[index])
+    names = [body.joint.name for body in built.physics.bodies]
+    load = float(
+        np.linalg.norm(view.recording.series["physics/joints/reaction_force"].values[index][names.index("x_axis")])
+    )
+    masses = {body.name: float(body.mass) for body in built.physics.bodies}
+    (belt,) = [item for item in built.physics.transmissions if item.name == "lift_belt"]
+    parts = default_registry()
+    rope = parts.part("rope_1_16in_7x19_304").values
+    values = {
+        "rope": rope["axial_stiffness"] / rope["rest_length"],
+        "belt": float(belt.stiffness),
+        "brake": parts.part("brake_24v_generic").values["engage_delay"],
+        "lift": masses["lift_carriage"] + masses["hook"],
+        "height": float(view.series("joint:lift_axis.position").values[index]),
+        "window": parameters.window,
+        "rise": parameters.rise_time,
+    }
+    strength = rows["rail_x_mount"][0].limit
+    assert strength is not None
+    return rows, strength / (parameters.impact_factor * static), load, values
+
+
+def _relay_delay() -> float:
+    return float(default_registry().part("estop_relay_24v_generic").values["cutoff_delay"])
+
+
+@pytest.mark.req("INT-011")
+@pytest.mark.long_run
+@pytest.mark.parametrize("case", ["G7", "G9"])
+def test_the_catch_of_a_cut_lift_is_two_impacts_and_no_flag(gantry: dict[str, RunResult], case: str) -> None:
+    """G7 (E-stop) and G9 (power loss) with 2 kg: each rail and rail_x's mount has the catch and the rope's second pull;
+    derivation in the section's header."""
+    assert gantry[case].report is not None
+    off = {"G7": 12.0 + _relay_delay(), "G9": 12.0}[case]
+    rows, static, load, values = _impact(case, _VIEWS[case], off)
+    assert sorted(rows) == ["rail_x", "rail_x_mount", "rail_y"]
+    payload = 2.0
+    carried = payload + values["lift"]
+    held = off + values["brake"] + IMPACT_TICK
+    speed = SWING_G * (values["brake"] + IMPACT_TICK)
+    slowest = math.sqrt(1.0 / (1.0 / values["belt"] + 1.0 / values["rope"]) / carried)
+    catch = (math.pi + 2.0 * math.atan(SWING_G / (speed * slowest))) / slowest
+    again = held + catch + 2.0 * speed / SWING_G + values["rise"]
+    for subject, found in rows.items():
+        first, second = [dict(row.detail)["event_time"] for row in found]
+        print(f"{subject}: {off + values['brake']:.3f} < {first:.3f} <= {held + values['rise']:.3f}")
+        print(f"{subject}: {first + values['window']:.3f} < {second:.3f} <= {again:.3f}")
+        assert off + values["brake"] < first <= held + values["rise"]
+        assert first + values["window"] < second <= again
+    weight = carried * SWING_G
+    energy = carried * speed**2 + (payload * SWING_G) ** 2 / values["rope"]
+    most = weight + math.sqrt(weight**2 + values["belt"] * energy)
+    least = static / (1.0 + (most - weight) / load)
+    margins = [row.margin.min for found in rows.values() for row in found if row.margin is not None]
+    print(f"{case}: margin {least:.4g} <= {min(margins):.4g} < {static:.4g}, pull at most {most:.4g} N")
+    assert min(margins) == min(row.margin.min for row in rows["rail_x_mount"] if row.margin is not None)
+    assert least <= min(margins) < static
+    assert min(margins) >= 1.5
+    assert all(row.flags == () for found in rows.values() for row in found)
+
+
+@pytest.mark.req("INT-011")
+@pytest.mark.long_run
+def test_the_estop_of_the_loaded_gantry_at_full_speed_is_one_flagged_impact(
+    native_gantry: dict[str, tuple[RunResult, CoreDriver]],
+) -> None:
+    """G12 with the rated 4.536 kg at mid-span: rail_x's mount alone, once, and over its strength at the factor 2;
+    derivation in the section's header. The flag changes no status (INT-011's is a post-run row)."""
+    result, driver = native_gantry["G12"]
+    off = 22.5 + _relay_delay()
+    rows, static, load, values = _impact("G12", driver, off)
+    assert list(rows) == ["rail_x_mount"]
+    (row,) = rows["rail_x_mount"]
+    event = dict(row.detail)["event_time"]
+    assert off < event <= off + values["brake"] + IMPACT_TICK + values["rise"]
+    assert row.margin is not None
+    assert 0.0 < values["height"] < 1e-4
+    least = static / (1.0 + values["rope"] * values["height"] / load)
+    print(f"G12: margin {least:.4g} <= {row.margin.min:.4g} < {static:.4g}")
+    print(f"G12: event {off:.3f} < {event:.3f} s, the lift {values['height'] * 1e3:.4g} mm above its stop before it")
+    assert least <= row.margin.min < static < 1.5
+    assert row.flags == (IMPACT_FLAG,)
+    assert result.metadata is not None
+    assert result.metadata.integrity is not None
+    assert IMPACT_FLAG in result.metadata.integrity.member("rail_x_mount").flags
+    assert result.score.crossings == ()
 
 
 # ===== ACC-029 to ACC-032 ===================================================

@@ -32,8 +32,11 @@ from mechsim.testing.schema import ROOT
 REQUIRE = "MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST"
 CORETYPE = "OPENBLAS_CORETYPE"
 # The archive holds these two files as bytes, so their dataset is numeric by type and text by content (ruled out of the
-# digest by the owner 2026-12-23, milestone 7 gate decision 8): a comment in a design file moves no arithmetic.
+# digest by the owner 2026-12-23, milestone 7 gate decision 8): a comment in a design file moves no arithmetic. So for
+# the design's own files beside it, each under the third name (REC-030, brief M9-D1): no stored value moved with it,
+# since G1's archive had none before it gained the gantry's `integrity.yaml`, and P1's has none.
 FILE_TEXTS = ("inputs/design_file", "inputs/test_case_file")
+FOLDER_TEXTS = "inputs/design_folder/"
 CASES = {
     "G1": ROOT / "test_cases" / "gantry" / "G1.yaml",
     "P1": ROOT / "test_cases" / "pendulum" / "P1_period.yaml",
@@ -92,12 +95,12 @@ def dataset_names(archive: h5py.File) -> list[str]:
 def numeric_digest(path: Path) -> str:
     """SHA-256 over every numeric dataset (integer, unsigned, float, boolean) in name order: its name, little-endian
     dtype and shape, then its bytes; text datasets (approximation lines, identities) are left out, and so are the
-    design and case files' texts (`FILE_TEXTS`)."""
+    design and case files' texts (`FILE_TEXTS`) and those of the design's own files (`FOLDER_TEXTS`)."""
     digest = hashlib.sha256()
     with h5py.File(path, "r") as archive:
         for name in dataset_names(archive):
             dataset = archive[name]
-            if dataset.dtype.kind not in "fiub" or name in FILE_TEXTS:
+            if dataset.dtype.kind not in "fiub" or name in FILE_TEXTS or name.startswith(FOLDER_TEXTS):
                 continue
             values = np.ascontiguousarray(dataset[()]).astype(dataset.dtype.newbyteorder("<"))
             digest.update(f"{name}|{values.dtype.str}|{values.shape}\n".encode())
@@ -171,6 +174,22 @@ def test_inv_022_the_text_of_an_input_file_moves_no_digest(name: str, tmp_path: 
         del archive[name]
         archive.create_dataset(name, data=np.frombuffer(text + b"# a comment\n", dtype=np.uint8))
     assert numeric_digest(result.archive) == before
+
+
+@pytest.mark.req("INV-022", "REC-030")
+def test_inv_022_a_file_of_the_designs_own_moves_no_digest(tmp_path: Path) -> None:
+    """One that is there or not, whatever is in it: P1's design has none."""
+    result = run_case(CASES["P1"], core_services(), None, tmp_path / "P1")
+    assert result.archive is not None
+    before = numeric_digest(result.archive)
+    with h5py.File(result.archive, "r+") as archive:
+        assert FOLDER_TEXTS.rstrip("/") not in archive
+        archive.create_dataset(f"{FOLDER_TEXTS}parts/mine.yaml", data=np.frombuffer(b"parts: []\n", dtype=np.uint8))
+        archive.create_dataset(f"{FOLDER_TEXTS}integrity.yaml", data=np.frombuffer(b"checks: []\n", dtype=np.uint8))
+    assert numeric_digest(result.archive) == before
+    with h5py.File(result.archive, "r+") as archive:
+        archive.create_dataset("inputs/design_folders", data=np.zeros(1, dtype=np.uint8))
+    assert numeric_digest(result.archive) != before
 
 
 @pytest.mark.req("INV-022")

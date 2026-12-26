@@ -99,7 +99,7 @@
     },
     "RunIdentity": {
       "additionalProperties": false,
-      "description": "Which archive produced an entry: its run id and hashes (L8, D3).",
+      "description": "Which archive produced an entry: its run id and hashes (L8, D3). `design_files_hash` is\n`record.archive.design_files_hash` of the files the run read beside the design file; None in a baseline written\nbefore it was. `design_files` is the SHA-256 of each of those files by its path below the design's folder; None in a\nbaseline written before it was and for a design with none.",
       "properties": {
         "archive_sha256": {
           "pattern": "^[0-9a-f]{64}$",
@@ -110,6 +110,38 @@
           "pattern": "^[0-9a-f]{40}$",
           "title": "Case Hash",
           "type": "string"
+        },
+        "design_files": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "minProperties": 1,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the SHA-256 of each of these files by its path below the design's folder (SCO-011)",
+          "title": "Design Files"
+        },
+        "design_files_hash": {
+          "anyOf": [
+            {
+              "pattern": "^([0-9a-f]{64}|unset)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SHA-256 over the path and the bytes of every file of the design's own that the run was made of, 'unset' for a design with none (SCO-011)",
+          "title": "Design Files Hash"
         },
         "design_hash": {
           "pattern": "^[0-9a-f]{40}$",

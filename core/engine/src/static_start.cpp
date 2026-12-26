@@ -192,10 +192,14 @@ Eigen::VectorXd MultibodyProvider::static_residual(double t, const Eigen::Vector
     return terms.force - terms.bias;
 }
 
-Eigen::MatrixXd MultibodyProvider::static_tangent(double t, const Eigen::VectorXd& q) {
+Eigen::MatrixXd MultibodyProvider::static_tangent(double t, const Eigen::VectorXd& q, bool hold_ropes) {
     // The carried pairs' loads stay those of q: the one-way carried load is no potential force (ENG-052).
     if (!carried_.empty()) {
         carried_load_ = static_carried_loads_at(q);
+    }
+    if (hold_ropes) {
+        rope_set_ = rope_length_set(q, Eigen::VectorXd::Zero(nv_));
+        rope_set_active_ = true;
     }
     Eigen::MatrixXd tangent(nv_, nv_);
     const double d = static_start_difference_step;
@@ -206,6 +210,7 @@ Eigen::MatrixXd MultibodyProvider::static_tangent(double t, const Eigen::VectorX
         const Eigen::VectorXd minus = static_residual(t, integrate_positions(q, -unit, d));
         tangent.col(i) = (minus - plus) / (2.0 * d);
     }
+    rope_set_active_ = false;
     return tangent;
 }
 
@@ -506,7 +511,66 @@ MultibodyProvider::StaticTrial MultibodyProvider::static_trial(double t, const E
     return trial;
 }
 
+// static_start.hpp, Ropes: the tangent over each iterate's own taut set only where the tangent as it is measured finds
+// no static state, so a start it does find is the same to the bit.
 StaticStartResult MultibodyProvider::static_start(State& state) {
+    try {
+        return solve_static_start(state, false);
+    } catch (const EngineError&) {
+        if (model_.ropes.empty()) {
+            throw;
+        }
+    }
+    return solve_static_start(state, true);
+}
+
+std::string MultibodyProvider::start_label(Eigen::Index dof) const {
+    std::string label = coordinate_label(dof);
+    for (std::size_t r = 0; r < model_.ropes.size(); ++r) {
+        const std::string by_index = "(rope " + std::to_string(r) + " node ";
+        const std::size_t found = label.find(by_index);
+        if (found != std::string::npos && !model_.ropes[r].name.empty()) {
+            label.replace(found, by_index.size(), "(rope '" + model_.ropes[r].name + "' node ");
+        }
+    }
+    return label;
+}
+
+std::string MultibodyProvider::slack_ropes_at(const Eigen::VectorXd& q, Eigen::Index dof) const {
+    Eigen::Index body = 0;
+    while (body + 1 < static_cast<Eigen::Index>(v_offset_.size()) &&
+           v_offset_[static_cast<std::size_t>(body + 1)] <= dof) {
+        ++body;
+    }
+    std::string text;
+    const std::vector<BodyOutput> poses = body_states(q, Eigen::VectorXd::Zero(nv_));
+    const auto in_world = [&poses](Eigen::Index on, const Eigen::Vector3d& point) -> Eigen::Vector3d {
+        if (on < 0) {
+            return point;
+        }
+        const BodyOutput& pose = poses[static_cast<std::size_t>(on)];
+        return pose.position + pose.orientation * point;
+    };
+    for (std::size_t r = 0; r < model_.ropes.size(); ++r) {
+        const Rope& rope = model_.ropes[r];
+        if ((rope.from_body != body && rope.to_body != body) || rope_attached_[r] == 0) {
+            continue;
+        }
+        const double apart = (in_world(rope.to_body, rope.to_point) - in_world(rope.from_body, rope.from_point)).norm();
+        if (apart >= rope_rest_[r]) {
+            continue;
+        }
+        std::string name = std::to_string(r);
+        if (!rope.name.empty()) {
+            name = "'" + rope.name + "'";
+        }
+        text += "; rope " + name + ", " + scientific(rope_rest_[r]) + " m long, is slack there with its ends " +
+                scientific(apart) + " m apart";
+    }
+    return text;
+}
+
+StaticStartResult MultibodyProvider::solve_static_start(State& state, bool hold_ropes) {
     const double t = state.t;
     StaticStartResult result;
     if (state.q.size() != nq_ || state.v.size() != nv_) {
@@ -633,7 +697,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         Eigen::VectorXd q = state.q;
         Eigen::VectorXd change = Eigen::VectorXd::Zero(nv_);
         double step = static_start_initial_step;
-        StaticTrial current = static_trial(t, q, step, static_tangent(t, q), setup);
+        StaticTrial current = static_trial(t, q, step, static_tangent(t, q, hold_ropes), setup);
         result.evaluations = static_cast<int>(tangent_cost) + 1;
         result.noise = current.noise;
         result.iterations = 1;
@@ -666,7 +730,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
                 ++result.iterations;
                 result.evaluations += static_cast<int>(tangent_cost) + 1;
                 try {
-                    next = static_trial(t, candidate, step, static_tangent(t, candidate), setup);
+                    next = static_trial(t, candidate, step, static_tangent(t, candidate, hold_ropes), setup);
                 } catch (const NonFiniteStateError&) {
                     accepted = false;
                 }
@@ -722,16 +786,17 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         result.residual = std::abs(current.balanced[worst_index]);
         if (result.relative_residual > static_start_tolerance) {
             Eigen::Index named = worst_index;
-            bool unsupported = false;
+            double held = current.tangent(worst_index, worst_index);
+            bool unsupported = held <= static_start_tolerance * scale[worst_index];
             for (const Eigen::VectorXd& line : current.loaded) {
-                if (line[worst_index] != 0.0) {
+                // A direction whose stiffness, as measured, balances what is left within 1 m or 1 rad is held: it was
+                // taken for neutral by a noise that is none (static_start.hpp, Neutrality (a)).
+                if (line[worst_index] != 0.0 && line.dot(current.raw * line) <= result.residual) {
                     static_cast<void>(line.cwiseAbs().maxCoeff(&named));
+                    held = line.dot(current.raw * line);
                     unsupported = true;
                     break;
                 }
-            }
-            if (current.tangent(worst_index, worst_index) <= static_start_tolerance * scale[worst_index]) {
-                unsupported = true;
             }
             const auto worst = static_cast<std::size_t>(named);
             std::string unit = "N";
@@ -741,20 +806,28 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
                 per = "rad";
             }
             if (unsupported) {
+                std::string why = "no stiffness, support or limit holds it at the start pose";
+                if (held > static_start_tolerance * scale[named]) {
+                    std::string left = " N";
+                    if (rotational[static_cast<std::size_t>(worst_index)]) {
+                        left = " N m";
+                    }
+                    why = "too little to hold what is left, " + scientific(current.balanced[worst_index]) + left +
+                          " on " + start_label(worst_index);
+                }
                 throw SolverNonConvergenceError(
-                    t, "static start: " + coordinate_label(named) +
-                           " is unsupported: " + scientific(start.force[named]) + " " + unit + " applied and " +
-                           scientific(-start.bias[named]) + " " + unit +
+                    t, "static start: " + start_label(named) + " is unsupported: " + scientific(start.force[named]) +
+                           " " + unit + " applied and " + scientific(-start.bias[named]) + " " + unit +
                            " of gravity and bias act on it at the start pose, and after " +
                            std::to_string(result.iterations) + " solves it still carries " +
                            scientific(current.balanced[named]) + " " + unit + " with a tangent stiffness of " +
-                           scientific(current.tangent(named, named)) + " " + unit + "/" + per +
-                           ": no stiffness, support or limit holds it (ENG-054)");
+                           scientific(held) + " " + unit + "/" + per + ": " + why + slack_ropes_at(state.q, named) +
+                           " (ENG-054)");
             }
             throw SolverNonConvergenceError(
                 t, "static start did not converge within " + std::to_string(result.iterations) +
                        " solves: the largest residual is " + scientific(current.balanced[worst_index]) + " " + unit +
-                       " on " + coordinate_label(worst_index) + ", " + scientific(result.relative_residual) +
+                       " on " + start_label(worst_index) + ", " + scientific(result.relative_residual) +
                        " of the scale " + scientific(scale[worst_index]) + " " + unit + " (tolerance " +
                        scientific(static_start_tolerance) + ", ENG-054)");
         }
@@ -779,6 +852,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         state.v = Eigen::VectorXd::Zero(nv_);
     } catch (...) {
         carried_load_ = saved_carried;
+        rope_set_active_ = false;
         throw;
     }
     return result;
@@ -811,7 +885,7 @@ StepHealth MultibodyProvider::hold(State& state, double h) {
     }
     State after = before;
     after.t = before.t + h;
-    record_outputs(before, after, h, RopeReading::AtStart);
+    record_outputs(before, after, h, ForceReading::AtStart);
     outputs_.transmissions = transmission_states(after.q, after.v);
     record_members_and_ropes(before, after, h);
     outputs_.rope_passes = 0;

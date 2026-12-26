@@ -14,6 +14,7 @@ from typing import Any
 
 from mechsim.integrity.beam import peak
 from mechsim.integrity.checks.deflection import NOT_EVALUATED as STATIC
+from mechsim.integrity.checks.rating import Rating, unjudged_reason
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import LOADS_NOT_EVALUATED, CheckResult, CheckRow, RunInputs, rigid_note
 from mechsim.record.validity import NOT_VALID_FLAG, NOT_VALID_KIND, CarriedValidity
@@ -60,6 +61,21 @@ class IntegrityReport(IntegrityResults):
                 if subject == member:
                     return self.times, values
         return None
+
+    def rated_load(self, tool: str) -> tuple[float, float] | None:
+        """The rating check's row of `tool` (INT-039), kg at rest and its time (s), as a criterion reads it (SCO-014);
+        None when it has no row, and `unrated` says why."""
+        for result in self.checks:
+            for row in result.rows:
+                if result.check == Rating.name and row.subject == tool:
+                    return row.value, row.time
+        return None
+
+    def unrated(self, tool: str) -> str:
+        for result in self.checks:
+            if result.check == Rating.name:
+                return unjudged_reason(tool, result)
+        return f"the design's integrity.yaml does not list the check {Rating.name!r}"
 
     def cycle_counts(self) -> dict[str, float]:
         out: dict[str, float] = {}
@@ -173,8 +189,10 @@ def _rigid(result: CheckResult, subject: str) -> bool:
 
 
 def _ropes(inputs: RunInputs) -> tuple[RopeIntegrity, ...]:
-    """Per rope: peak of the largest segment tension; `snap` above the breaking tension (none set: never, ruling 19);
-    `design_load` above the design-load weight rated_load (1 + allowance) |g| when the design states the rule."""
+    """Per rope: peak of the largest recorded segment tension; `snap` above the breaking tension (none set: never,
+    ruling 19). The recorded tension is the law's at the step's end, not the force a step applied, which is what lets a
+    rope go (ENG-047): a rope can carry the flag and never have snapped, the run's events say which. `design_load` above
+    the design-load weight rated_load (1 + allowance) |g| when the design states the rule."""
     out: list[RopeIntegrity] = []
     for rope in inputs.ropes:
         value, time = peak(rope.tension, inputs.times)

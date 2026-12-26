@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "mechsim/engine/collision.hpp"
+#include "mechsim/engine/spatial.hpp"
 
 namespace mechsim::engine {
 
@@ -66,6 +67,20 @@ namespace mechsim::engine {
 // it leaves the energy bounds with the approach start, growth 0.9 to 1.2 per step): its point alternates between
 // the edges, which no friction law removes; and a cylinder cap on a face (EPA's one point) still ends in EPA's
 // iteration cap or a non-settling cycle at every mass (brief M4-E14b report).
+// Force in the step (brief M9-E2). The step solves (H + h D + h^2 K) dv = h (f - c) - h^2 K v_0, so its generalized
+// force is f - D (v_1 - v_0) - h K v_1 with f, D and K formed at its start; v_1 the solved velocity (a Free root's
+// before its carry, ENG-011). With u_0 = G v_0 and u_1 = G v_1, G at the start configuration, a point with
+// lambda_0 > 0 applied to b
+//   F = f - D (u_1 - u_0) - h K u_1 = w [K_n (d - h n . u_1) - C_n (n . u_1)] n - D_f P u_1,
+// and -F to a: the spring at the depth the step ends with along n, the damper and the friction at the end rate. A point
+// with lambda_0 = 0 applied nothing. ContactOutput::force and the joints' reactions carry this force on the default
+// tier (`ContactForce::applied`; the second-order tier records its rows' impulse / h).
+// The clamp is read at the start only, so in the one step in which a contact opens the point can pull. One point on a
+// body of mass m whose other forces along n are F_o (u = n . u_0, C = w C_n, K = w K_n): u_1 = u + h (N + F_o) / m in
+// N = K d - (C + h K) u_1 gives
+//   N = [lambda_0 - h K u - (C + h K) h F_o / m] / (1 + h (C + h K) / m),
+// so with F_o <= 0 (nothing pulls the body off) the pull is below h K u, u the opening rate the step starts with; a
+// contact that is closing or at rest does not pull.
 // Left non-smooth: the polygon changing between steps (continuous, collision.hpp (b)), a point's depth crossing zero
 // (above), and the frozen rate's change between steps (mu lambda / |u_t| rising as the slip stops, capped at
 // mu lambda / v_s).
@@ -129,6 +144,11 @@ struct ContactForce {
     Eigen::Vector3d force_on_b = Eigen::Vector3d::Zero();   // world, N
     Eigen::Matrix3d stiffness = Eigen::Matrix3d::Zero();    // point space, N/m
     Eigen::Matrix3d damping = Eigen::Matrix3d::Zero();      // point space, N s/m
+
+    // The force on b the step of h applied, the point's relative velocity being start_rate at its start and solved_rate
+    // as the step solved it (Force in the step); zero for a point without a normal force at the start.
+    [[nodiscard]] Eigen::Vector3d applied(const Eigen::Vector3d& start_rate, const Eigen::Vector3d& solved_rate,
+                                          double h) const;
 };
 
 [[nodiscard]] ContactForce contact_force(const ContactParameters& parameters, double slip_velocity,
@@ -164,11 +184,35 @@ struct WeldAttachment {
 
 [[nodiscard]] double angular_frequency(const WeldAttachment& attachment);  // w = 2 pi frequency, rad/s
 
+// A held weld's wrench on the payload at its com, world-aligned [torque; force]; the carrier takes the opposite at the
+// same point. With e = [angle; com offset] the pose error and r = g v the relative rate (r_0, r_1 at the step's start
+// velocity and the solved one, g at the start configuration), it starts at -k e - d r_0, puts g^T k g in K and g^T d g
+// in D, and so the step applied (Force in the step, above)
+//   W = -k e - d r_0 - d (r_1 - r_0) - h k r_1 = -k (e + h r_1) - d r_1.
+// The start wrench is another number while the weld takes a load up: on a free payload welded at relative speed v it
+// is -2 m w v, where the step applied m (v_1 - v) / h = -m v (2 w + h w^2) / (1 + w h)^2.
+struct WeldForce {
+    spatial::Vector6d start = spatial::Vector6d::Zero();      // -k e - d r_0, N m and N
+    spatial::Matrix6d stiffness = spatial::Matrix6d::Zero();  // k, world-aligned
+    spatial::Matrix6d damping = spatial::Matrix6d::Zero();    // d, world-aligned
+
+    [[nodiscard]] spatial::Vector6d applied(const spatial::Vector6d& start_rate, const spatial::Vector6d& solved_rate,
+                                            double h) const;
+};
+
+// `rotation` turns the payload's body axes to the world's; mass and inertia (body axes, about its com) are the
+// payload's.
+[[nodiscard]] WeldForce weld_force(const WeldAttachment& attachment, const Eigen::Matrix3d& rotation, double mass,
+                                   const Eigen::Matrix3d& inertia, const spatial::Vector6d& error,
+                                   const spatial::Vector6d& rate);
+
 struct PayloadOutput {
     Eigen::Index body = 0;
     Eigen::Index carrier = -1;  // -1 once released
     bool attached = false;
-    Eigen::Vector3d force = Eigen::Vector3d::Zero();  // attachment on the payload, world, N; zero when released
+    // Attachment on the payload, world, N, as the step applied it (WeldForce; at the step's start in a held step and on
+    // the second-order tier); zero when released.
+    Eigen::Vector3d force = Eigen::Vector3d::Zero();
 };
 
 }  // namespace mechsim::engine

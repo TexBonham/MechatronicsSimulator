@@ -603,8 +603,22 @@
           "title": "Impact Factor",
           "type": "number"
         },
+        "rise_time": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Time a rise is counted over: a sample is an event when its load is more than `step_threshold` above the least load of this time before it, so that the events do not depend on the step. Absent: between consecutive samples.",
+          "title": "Rise Time"
+        },
         "step_threshold": {
-          "description": "Rise between consecutive samples that marks an impact event.",
+          "description": "Rise within `rise_time`, or between consecutive samples without one, that marks an impact event.",
           "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
           "title": "Step Threshold",
           "type": "string"
@@ -769,7 +783,7 @@
     },
     "RopeSnapEntry": {
       "additionalProperties": false,
-      "description": "Tier 2 rope snap (INT-031, round 5 ruling 53): a rope whose tension passes its breaking tension snaps and drops\nits load. Absent: no rope snaps, whatever breaking tension the design states.",
+      "description": "Tier 2 rope snap (INT-031, round 5 ruling 53): a rope that a step pulls with more than its breaking tension snaps\nand drops its load. The rope table's `snap` flag reads the recorded tension instead (INT-022). Absent: no rope\nsnaps, whatever breaking tension the design states.",
       "properties": {
         "check": {
           "const": "rope_snap",

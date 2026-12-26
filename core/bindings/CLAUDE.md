@@ -53,7 +53,7 @@ every sensor.
 | `KernelConfigError` | `ValueError` | `cause` | `kernel::KernelConfigError` |
 | `PartyFault` | `RuntimeError` | `party`, `time` (`SimTime`), `cause` | `kernel::PartyFault`; `RunReport.fault`; `Party.on_fault(fault)` |
 | `AdapterError` | `RuntimeError` | `step`, `cause` | `kernel::AdapterError` |
-| `EngineError` (+ `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` + `constraint_index`, `InvalidModelError`, `InvalidConfigError`) | `RuntimeError` | `time` (s), `cause` | `engine::*` |
+| `EngineError` (+ `NonFiniteStateError`, `SolverNonConvergenceError`, `UnresolvedStepError`, `DriftError` + `constraint_index`, `InvalidModelError`, `InvalidConfigError`) | `RuntimeError` | `time` (s), `cause` | `engine::*` |
 | `ControllerError` / `ControllerConfigError` | `RuntimeError` / `ValueError` | `cause` | `controller::*` |
 | `PinBindingError`, `SignalNameError` | `ValueError` | `cause` | `signals::*` |
 

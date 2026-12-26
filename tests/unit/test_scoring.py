@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
 import pytest
 
+from mechsim.integrity.checks.rating import FLAG, ROUND_OFF
+from mechsim.integrity.config import parse_config
+from mechsim.integrity.plugin import PayloadLoad, ToolLoad
+from mechsim.integrity.table import IntegrityReport, evaluate, window_note
+from mechsim.run_lines import Approximation, Plain
 from mechsim.scoring.score import (
     CaseScore,
     ScoringError,
@@ -29,7 +36,7 @@ from mechsim.scoring.statistics import (
     window_indices,
     within,
 )
-from mechsim.testing.baseline import RunIdentity, baseline_text, diff_baselines, load_baseline
+from mechsim.testing.baseline import RunIdentity, baseline_text, diff_baselines, file_digests, load_baseline
 from mechsim.testing.driver import (
     FAULT_KIND,
     INTEGRITY_KIND,
@@ -41,7 +48,9 @@ from mechsim.testing.driver import (
     RecordedEvent,
     RunReport,
 )
+from mechsim.testing.foreign_lines import own_lines
 from mechsim.testing.schema import Case, DesignRef
+from tests.reference.test_integrity_checks import inputs
 from tests.unit.test_runner_fakes import FakeRecording, Row, recording_from
 
 ENDED = RunReport("end_time", 3, Fraction(1))
@@ -628,6 +637,68 @@ def test_a_run_error_is_errored_never_passed() -> None:
     assert score.criteria[0].note == "run error: controller: emulator fault"
 
 
+@pytest.mark.req("SCO-008", "SCO-012")
+def test_the_error_that_ends_a_run_is_printed_once() -> None:
+    """On the case's error line; a criterion with a cause of its own keeps it."""
+    recording = recording_from([0.0], {"signal:s.v": [0.0]}, "V")
+    said = "physics: the step is too short"
+    criteria = [value("final", "at_most", "1 V", name="a"), value("final", "at_most", "1 V", name="b")]
+    score = score_run(case_with(*criteria), recording, RunReport("run_error", 2, Fraction(1000), said))
+    suite = SuiteScore("demo", score.design, (score,))
+    text, markdown = report_text(suite), report_markdown(suite, None)
+    assert text.count(said) == markdown.count(said) == 1
+    assert f"  error: {said}\n" in text
+    for name in ("a", "b"):
+        assert f"  error {name}: not judged: the run ended in the error above\n" in text
+        assert f"| {name} | error | n/a | " in markdown
+    assert markdown.count("| not judged: the run ended in the error above |") == 2
+    lost = replace(score, criteria=(replace(score.criteria[0], note="not recorded: signal:x.v"),))
+    assert "measured n/a; limit maximum" not in report_text(replace(suite, cases=(lost,)))
+    assert "(not recorded: signal:x.v)" in report_text(replace(suite, cases=(lost,)))
+
+
+@pytest.mark.req("SCO-008", "TST-044")
+def test_what_the_report_tells_already_is_no_note_again() -> None:
+    """The evaluation start by its approximation line; of a member's two own-weight notes the table's, which is the
+    last; every other note, also one that stands twice, as it was."""
+    recording = recording_from([0.0], {"signal:s.v": [0.0]}, "V")
+    low = "strength of '{}': may read low under a carried couple at a foot point, by at most {} N m (INT-005)"
+    tube, second = low.format("tube", "0.022"), low.format("tube", "0.025")
+    other = low.format("rail", "0.3")
+    start = window_note(0.002)
+    notes = (tube, "a", start, other, second, "a")
+    lines = own_lines([start])
+    report = RunReport("end_time", 2, Fraction(1000), approximations=lines, notes=notes)
+    case = case_with(value("final", "at_most", "1 V"))
+    assert score_run(case, recording, report).notes == ("a", other, second, "a")
+    assert report.notes == notes
+    # Without a tier 1 look there is no approximation line, and the note is the one place that tells it.
+    bare = replace(report, approximations=())
+    assert score_run(case, recording, bare).notes == ("a", start, other, second, "a")
+
+
+@pytest.mark.req("SCO-013", "SCO-011")
+def test_what_is_printed_in_plain_words_is_kept_and_baselined_as_it_was() -> None:
+    """A note with a plain text (brief M9-P3), and a signal's level, whose unit 1 says nothing to a reader."""
+    detail = "static start (ENG-054): 9 solves, 0.1 m or rad (body 2 (tube) dof 0)"
+    notes = (Approximation(detail, Plain("It is at rest | from the start.")), "a note without one")
+    recording = recording_from([0.0], {"signal:s.out": [0.0]}, "1")
+    case = case_with(value("final", "at_most", "0", name="is_off", quantity="signal:s.out"))
+    report = RunReport("end_time", 2, Fraction(1000), notes=notes)
+    score = score_run(case, recording, report, run=IDENTITY)
+    assert score.notes == (detail, "a note without one")
+    suite = SuiteScore("demo", score.design, (score,))
+    text, markdown = report_text(suite), report_markdown(suite, None)
+    assert "\n  note: It is at rest | from the start.\n  note: a note without one\n" in text
+    assert "\n- Note: It is at rest \\| from the start.\n- Note: a note without one\n" in markdown
+    assert detail not in text + markdown
+    assert "\n  pass  is_off: measured 0; limit final at_most 0; " in text
+    assert "| is_off | pass | 0 | " in markdown
+    assert score.criteria[0].measured_text() == "0 1"
+    (entry,) = suite_baseline(suite).entries
+    assert str(entry.measured) == "0 1"
+
+
 @pytest.mark.req("SCO-017")
 def test_criteria_come_from_the_case_with_any_name_and_measure() -> None:
     recording = recording_from(TIMES, {"signal:widget.level": SAMPLES, "pose:arm.yaw": [0.1] * 4}, "")
@@ -763,6 +834,25 @@ def test_the_regression_diff_lists_what_changed_first() -> None:
         regression_diff(SuiteScore("other", new.design, new.cases), old)
 
 
+@pytest.mark.req("SCO-011", "SCO-012")
+def test_the_report_and_the_baseline_carry_the_digest_of_the_designs_files() -> None:
+    """The line of the files that changed stands under the status that changed, which reads as it does without it."""
+    runs = [IDENTITY.model_copy(update={"design_files_hash": digest}) for digest in ("1" * 64, "2" * 64)]
+    before = suite_baseline(_suite(_scored("a", "3 V", run=runs[0])))
+    assert before.entries[0].run == runs[0]
+    now = _suite(_scored("a", "2 V", run=runs[1]))
+    held = {
+        "1" * 64: file_digests([("parts/mine.yaml", b"1")]),
+        "2" * 64: file_digests([("parts/mine.yaml", b"2")]),
+    }
+    text = report_markdown(now, regression_diff(now, before, held))
+    assert f"design blob `{'b' * 40}`, design's files `{'2' * 64}`, case blob `{'c' * 40}`" in text
+    line = "  - X1: the design's files changed since the baseline: parts/mine.yaml\n"
+    assert f"### Newly failing (1)\n\n- X1 / a: pass -> fail\n{line}\n### Unchanged (0)" in text
+    same = report_markdown(now, regression_diff(now, suite_baseline(_suite(_scored("a", "3 V", run=runs[1]))), held))
+    assert same == text.replace(line, "")
+
+
 @pytest.mark.req("SCO-012")
 def test_the_shareable_report_is_a_self_contained_markdown_document() -> None:
     passing = CaseScore(**{**_scored("a", "3 V").__dict__, "approximations": ("friction | lumped",)})
@@ -807,7 +897,9 @@ def test_the_report_of_a_case_that_did_not_run_gives_the_cause_once() -> None:
         assert document.count("neither") == 1
         assert "| a | error | n/a | final at_most 1 V |  | not run |\n" in document
     ended = score_run(case, recording_from([0.0], {}), RunReport("run_error", 0, Fraction(1000), cause), run=IDENTITY)
-    assert "error a: measured n/a; limit final at_most 1 V (run error: x.yaml" in report_text(_suite(ended))
+    text = report_text(_suite(ended))
+    assert text.count("x.yaml") == text.count("neither") == 1
+    assert "  error a: not judged: the run ended in the error above\n" in text
 
 
 @pytest.mark.req("SCO-012")
@@ -819,7 +911,8 @@ def test_a_table_cell_escapes_pipes_and_a_run_error_is_stated() -> None:
         run=IDENTITY,
     )
     text = report_markdown(_suite(errored), None)
-    assert "| e | error | n/a | final at_most 1 V |  | run error: a \\| b |\n" in text
+    assert "- Error: a \\| b\n" in text
+    assert "| e | error | n/a | final at_most 1 V |  | not judged: the run ended in the error above |\n" in text
     failed = CaseScore(**{**errored.__dict__, "ran": False, "end_reason": "run_error", "run": None})
     assert "- Ended: run_error, no recording\n" in report_markdown(_suite(failed), None)
 
@@ -939,6 +1032,118 @@ def test_structural_criteria_without_integrity_results_or_the_member_are_errors(
     unknown = case_with(_structural("deflection:rail_z", "maximum", "at_most", "1 cm"))
     result = score_run(unknown, _structural_recording(), ENDED, integrity=INTEGRITY).criteria[0]
     assert (result.status, result.note) == ("error", "deflection:rail_z: integrity reports no member 'rail_z'")
+
+
+def _rated(*tools: ToolLoad, carriers: tuple[str, ...] = ("carriage",), listed: bool = True) -> IntegrityReport:
+    """The integrity report of a run in which `tools` held the payload, the rating check listed or not."""
+    checks: list[dict[str, Any]] = [{"check": "strength"}]
+    if listed:
+        checks.append({"check": "rating", "severity": "warn"})
+    config = parse_config({"schema_version": 1, "checks": checks}, "integrity.yaml")
+    return evaluate(config, inputs([], 4, dt=1.0, gravity=10.0, tools=tools, payload_carriers=carriers))
+
+
+def _tool(name: str, *pulls: float, body: str | None = "carriage", capacity: float | None = 1.0) -> ToolLoad:
+    payload = None
+    if len(pulls) > 0:
+        rows = len(pulls)
+        force = np.array([[0.0, 0.0, pull] for pull in pulls])
+        payload = PayloadLoad(force, np.ones(rows, dtype=np.bool_), np.zeros(rows, dtype=np.bool_))
+    return ToolLoad(name, "a_part", body, capacity, False, payload)
+
+
+@pytest.mark.req("SCO-014", "INT-039")
+def test_a_rated_load_criterion_reads_the_rating_checks_row() -> None:
+    # Pulls of 5, 8, 6, 5 N at |g| = 10: the row says 0.8 kg at the second sample, 1 s, whatever the capacity and the
+    # severity say; the statistics of one number are that number.
+    report = _rated(_tool("gripper", 5.0, 8.0, 6.0, 5.0, capacity=0.7), _tool("other", 5.0, 5.0, 5.0, 9.0))
+    (row, second) = [row for result in report.checks for row in result.rows if result.check == "rating"]
+    assert (row.value, row.time, row.flags) == (0.8, 1.0, (FLAG,))
+    for name in ("maximum", "minimum", "final", "peak_absolute"):
+        for comparison, limit, status in (
+            ("at_most", "1 kg", "pass"),
+            ("at_most", "800 g", "pass"),
+            ("below", "0.8 kg", "fail"),
+            ("at_most", "0.799 kg", "fail"),
+        ):
+            case = case_with(_structural("rated_load:gripper", name, comparison, limit))
+            scored = score_run(case, _structural_recording(), ENDED, integrity=report)
+            (result,) = scored.criteria
+            assert (result.status, scored.status) == (status, status), (name, comparison, limit)
+            assert (result.measured, result.unit, result.worst_time) == (row.value, "kg", row.time)
+    case = case_with(_structural("rated_load:other", "maximum", "at_most", "0.8 kg"))
+    scored = score_run(case, _structural_recording(), ENDED, integrity=report)
+    assert (scored.criteria[0].status, scored.criteria[0].measured) == ("fail", second.value)
+    assert "rated_load" not in report.to_json()
+
+
+@pytest.mark.req("SCO-014", "INT-039")
+@pytest.mark.parametrize(
+    ("comparison", "part", "status"),
+    [
+        # The row's load over the limit, less one: within the check's own allowance, or past it, to either side.
+        ("at_most", 0.0, "pass"),
+        ("at_most", 0.9 * ROUND_OFF, "pass"),
+        ("at_most", 1.1 * ROUND_OFF, "fail"),
+        ("at_least", 0.0, "pass"),
+        ("at_least", -0.9 * ROUND_OFF, "pass"),
+        ("at_least", -1.1 * ROUND_OFF, "fail"),
+        # The strict comparisons have none.
+        ("below", 0.0, "fail"),
+        ("below", 0.5 * ROUND_OFF, "fail"),
+        ("below", -0.5 * ROUND_OFF, "pass"),
+        ("above", 0.0, "fail"),
+        ("above", -0.5 * ROUND_OFF, "fail"),
+        ("above", 0.5 * ROUND_OFF, "pass"),
+    ],
+)
+def test_a_rated_load_at_its_limit_has_the_rounding_the_check_allows(comparison: str, part: float, status: str) -> None:
+    limit = 0.8 / (1.0 + part)
+    report = _rated(_tool("gripper", 8.0, 8.0, 8.0, 8.0, capacity=limit))
+    case = case_with(_structural("rated_load:gripper", "maximum", comparison, f"{limit!r} kg"))
+    (result,) = score_run(case, _structural_recording(), ENDED, integrity=report).criteria
+    assert (result.status, result.measured) == (status, 0.8)
+    if comparison == "at_most":
+        # The capacity is the limit: the flag and the criterion say the same.
+        (row,) = [row for check in report.checks for row in check.rows if check.check == "rating"]
+        assert (row.flags == ()) == (status == "pass")
+    # No other quantity has it.
+    if part != 0.0:
+        case = case_with(_structural("deflection:rail_x", "maximum", "at_most", f"{0.012 / (1.0 + abs(part))!r} m"))
+        assert score_run(case, _structural_recording(), ENDED, integrity=INTEGRITY).criteria[0].status == "fail"
+
+
+@pytest.mark.req("SCO-014", "INT-039")
+def test_a_rated_load_without_a_row_is_an_error_with_the_checks_reason() -> None:
+    tool = _tool("gripper", 5.0, 8.0, 6.0, 5.0)
+    empty = _tool("gripper", 5.0, 5.0, 5.0, 5.0)
+    assert empty.payload is not None
+    released = replace(empty, payload=replace(empty.payload, held=np.zeros(4, dtype=np.bool_)))
+    held = "not judged, 'nobody' is no end effector on a body that carries the payload"
+    for name, integrity, reason in (
+        ("gripper", None, "the run has no integrity results"),
+        ("gripper", INTEGRITY, "the run's integrity results hold no rated loads"),
+        ("gripper", _rated(tool, listed=False), "the design's integrity.yaml does not list the check 'rating'"),
+        ("gripper", _rated(), "the design has no end effector"),
+        ("gripper", _rated(_tool("gripper"), carriers=()), "the run has no payload on any body, so no end "),
+        ("gripper", _rated(_tool("gripper", body=None)), "not judged, no mount of it is bound to a body"),
+        ("gripper", _rated(_tool("gripper", capacity=None)), "not judged, the design holds its capacity open"),
+        ("gripper", _rated(released), "not judged, no sample is left in which it holds the payload"),
+        (
+            "gripper",
+            _rated(_tool("gripper"), carriers=("slide",)),
+            "not judged, the payload is on body 'slide', which has no end effector",
+        ),
+        ("nobody", _rated(tool), held),
+        # Of two tools the one whose body carries nothing, which has no note of its own.
+        ("nobody", _rated(tool, _tool("nobody", body="table")), held),
+    ):
+        criterion = _structural(f"rated_load:{name}", "maximum", "at_most", "1 kg")
+        scored = score_run(case_with(criterion), _structural_recording(), ENDED, integrity=integrity)
+        (result,) = scored.criteria
+        assert (result.status, result.measured, scored.status) == ("error", None, "error")
+        assert result.note is not None
+        assert result.note.removeprefix(f"rated_load:{name}: ").startswith(reason), result.note
 
 
 @pytest.mark.req("SCO-014")

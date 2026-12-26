@@ -17,11 +17,12 @@ Implements `kernel::PhysicsAdapter` over `engine::MultibodyProvider` + the integ
 | `release_load(i)` | Payload body index: weld released (a listed rope payload: every rope ending on it, same step); another body index: `AdapterError` naming the body; body count + r: rope r; second release ends the run |
 | `set_payload_mass/attachment` | Payload bodies the document names only (DES-050), else `AdapterError` naming the body: welded (`payloads`) or rope-hung (`rope_payloads`, never inferred from topology; not in `outputs().payloads`; mass change keeps the rope's end half-mass); optional `fixed_payloads` (a fixed joint to a carrier body, listed once, else load error): mass change only, no attachment change, not in `outputs().payloads` (TST-052); `kWorldBody` releases (rope-hung: all its ropes); a carrier for a rope-hung payload is an `AdapterError` |
 | `set_transmission_slip(t, s)` | s in [0, 1] -> `set_slip` |
-| `static_start_record()` | Shared `StaticStartRecord{requested, applied, iterations, largest_change, coordinate, residual}` (ENG-054, PHY-038): optional document key `static_start` (boolean; else ParseError at load) sets `requested`; the first `step()` is held (`MultibodyProvider::hold` per substep), the second applies `MultibodyProvider::static_start` once (`apply_static_start`) after the tick-0 drives (`set_substep_rests`), listing in `undriven` every transmission shaft without an enabled drive; a failure is `AdapterError(1, "engine: static start ...")` naming the coordinate; reset by `load`; bound as `NativeAdapter.static_start_record()` (`values()` the 6-tuple), read by `CoreDriver` after the run |
+| `static_start_record()` | Shared `StaticStartRecord{requested, applied, iterations, largest_change, coordinate, residual}` (ENG-054, PHY-038): optional document key `static_start` (boolean; else ParseError at load) sets `requested`; the first `step()` is held (`MultibodyProvider::hold` per substep), the second applies `MultibodyProvider::static_start` once (`apply_static_start`) after the tick-0 drives (`set_substep_rests`), listing in `undriven` every transmission shaft without an enabled drive; a failure is `AdapterError(1, "engine: static start ...")` naming the coordinate; reset by `load`; bound as `NativeAdapter.static_start_record()` (`values()` the 6-tuple), read by `CoreDriver` after the run; every failure of the solve ends with what to do (`static_start` out, `evaluate_from` set) |
 | `integrator()`, `timestep()`, `events()`, `rope_segment_tensions()`, `rope_load_end_tensions()` | Extras for tests (PHY-004, I2); `integrator()` is `backward_euler` or `generalized_alpha` |
+| Ropes (PHY-041, PHY-036, ENG-047) | `rope_record()`: `RopeRecord{steps, h, limit, ropes}`, per rope `RopeReport{returned_steps, first_return, share, share_time, turn, steps_over, held_tension}`, kept every engine step (`keep_ropes`), shared like the other records; the document rope's optional `name` becomes `Rope::name`, which the engine's error says |
 | Integrator tier (PHY-038, TST-051, ADR 0017) | Optional document keys `integrator` (`backward_euler` or `generalized_alpha`, else ParseError naming it) and `rho_inf` (number) into `StepConfig::scheme`/`rho_inf`, validated at load (`validate_scheme`: rho_inf only 0.5 and only on the tier); `ExtendedIntegrator` holds `make_integrator(config, ExtendedProvider)` (default bit-identical to `SemiImplicitEuler`; the tier refuses elements it does not carry at load, a rope class change at the step, by name); `ExtendedProvider` adds the joint-spring extras to `evaluate`, `evaluate_smooth` and `evaluate_tangent` (force and stiffness) and `evaluate_forces` (force) and forwards every other tier hook; on the tier the load reads `MultibodyProvider::gravity_mode_frequency(q)` and refuses x_b above `tier_bias_refusal` (0.65465, half the bias-lag bound, PHY-039); `apply_static_start` calls `mark_static_start`; `tier_record()` a shared `TierRecord{integrator, rho_inf, steps, class_changes, restarts, gravity_omega, largest_rate, h, bias_bound, balanced_start}` (`keep_tier` per tier step), reset by `load`, bound as `NativeAdapter.tier_record()` (`values()` the 10-tuple), read by `CoreDriver` after the run (`tier_lines`) |
 | `contact_activation_record()` | Shared `ContactActivationRecord{h, stiffness (largest K_n), bodies: ContactMass{body, mass, effective_mass}}` per neutral body with a contact shape: the engine's `effective_mass` at the start pose, lowest over its shapes (PHY-039 (6)); reset by `load`; bound as `NativeAdapter.contact_activation_record()` (`values()`) |
-| `carried_deflection()` | Per member (document order): the largest `MemberOutput::carried_deflection` of any engine step since load, m (ENG-052, PHY-035); members read optional `carried` (neutral body indices) into `LumpedBeam::carried`; optional top-level `carried_evaluation_start` (s, finite, at least 0) into `MultibodyConfig::carried_evaluation_start` (ruling 74); `carried_record()` a shared `CarriedRecord` per member (deflection, lag ratio, omega h, factor; work, peak force, peak quasi-static deflection, peak ratio, unresolved, unresolved time from the engine's last `MemberOutput`; the only route out, the kernel types do not carry them) read by `CoreDriver` after the run |
+| `carried_deflection()` | Per member (document order): the largest `MemberOutput::carried_deflection` of any engine step since load, m (ENG-052, PHY-035); members read optional `carried` (neutral body indices) into `LumpedBeam::carried`; optional top-level `carried_evaluation_start` (s, finite, at least 0) into `MultibodyConfig::carried_evaluation_start` (ruling 74); `carried_record()` a shared `CarriedRecord` per member (deflection, lag ratio, omega h, factor; work, peak force, peak quasi-static deflection, peak ratio, unresolved, unresolved time from the engine's last `MemberOutput`; the only route out, the kernel types do not carry them) read by `CoreDriver` after the run; members read optional `name` and `carried_joints` (names for the refusal); `CarriedRecord::takes(count)` whether the engine takes that many engine steps per step at this run's start (`keep_carried_start`: a copy of the provider with the first step's state and drives; empty before the first step or without a carrying member), bound as `takes_substeps(count)`; ENG-052's refusal ends the step with the count up to which every one runs (`carried_advice`, 100 at most) |
 | `efficiency_damping_record()` | Shared `EfficiencyDampingRecord{values}` of `EfficiencyDamping{transmission, error, energy}`, transmission order: each transmission re-solved since `carried_evaluation_start`: summed engine `efficiency_loss_error` B (`error`, J) and `efficiency_loss_energy` E (`energy`, J); no limit here: the line (B > 0.05 E) is decided by `EFFICIENCY_LOSS_ERROR_LIMIT` in `mechsim/physics/native/translate.py`, the one source; engine B widened where the force changes sign or the stop row is capped (engine header (iv)) (E9, ENG-056); reset by `load`; bound as `NativeAdapter.efficiency_damping_record()`, read by `CoreDriver` after the run |
 | `driven_scheme_decay()` | `DrivenSchemeDecay{joint, decay}` per joint that carried an enabled drive since load, joint order: the largest engine `JointOutput::scheme_decay` (pi omega h) of any engine step (rulings 44, 45; bound as `NativeAdapter.driven_scheme_decay()`, `scheme_decay_record()` the same values as a shared `DrivenSchemeDecayRecord` that outlives the adapter, reset by `load`, read by `CoreDriver` after the run) |
 
@@ -51,20 +52,20 @@ characters in strings are ParseErrors; nesting capped at 64 levels; empty or tru
 | Helpers | src/native_adapter.cpp | 75 |
 | Joint extras | src/native_adapter.cpp | 281 |
 | Engine | src/native_adapter.cpp | 460 |
-| Adapter | src/native_adapter.cpp | 630 |
-| Inputs | src/native_adapter.cpp | 1186 |
-| Step and outputs | src/native_adapter.cpp | 1385 |
-| Mid-run changes | src/native_adapter.cpp | 1744 |
-| Fixtures and helpers | tests/test_native_adapter.cpp | 34 |
-| Load and step | tests/test_native_adapter.cpp | 164 |
-| Joint drives (PHY-034) | tests/test_native_adapter.cpp | 243 |
-| Friction and limits (PHY-027, PHY-030; engine ENG-013, ENG-014) | tests/test_native_adapter.cpp | 300 |
-| Transmissions (PHY-006, PHY-018, PHY-033) | tests/test_native_adapter.cpp | 440 |
-| Energy through a limit, a belt and a drive hand-off (PHY-034, ruling 49; ENG-013) | tests/test_native_adapter.cpp | 506 |
+| Adapter | src/native_adapter.cpp | 631 |
+| Inputs | src/native_adapter.cpp | 1203 |
+| Step and outputs | src/native_adapter.cpp | 1428 |
+| Mid-run changes | src/native_adapter.cpp | 1860 |
+| Fixtures and helpers | tests/test_native_adapter.cpp | 37 |
+| Load and step | tests/test_native_adapter.cpp | 167 |
+| Joint drives (PHY-034) | tests/test_native_adapter.cpp | 246 |
+| Friction and limits (PHY-027, PHY-030; engine ENG-013, ENG-014) | tests/test_native_adapter.cpp | 303 |
+| Transmissions (PHY-006, PHY-018, PHY-033) | tests/test_native_adapter.cpp | 443 |
+| Energy through a limit, a belt and a drive hand-off (PHY-034, ruling 49; ENG-013) | tests/test_native_adapter.cpp | 509 |
 | Drives through transmissions (PHY-034, ruling 39; PHY-006, PHY-018) | tests/test_native_adapter.cpp | 725 |
-| Payloads and mid-run changes (PHY-006, PHY-008) | tests/test_native_adapter.cpp | 1217 |
-| Members and ropes (PHY-004, PHY-007) | tests/test_native_adapter.cpp | 1698 |
-| Model change events (PHY-008, ruling 40) | tests/test_native_adapter.cpp | 1887 |
-| JSON reader | tests/test_native_adapter.cpp | 2073 |
-| Static start (PHY-038; ENG-054) | tests/test_native_adapter.cpp | 2185 |
-| Integrator tier (PHY-038, TST-051; ENG-055) | tests/test_native_adapter.cpp | 2544 |
+| Payloads and mid-run changes (PHY-006, PHY-008) | tests/test_native_adapter.cpp | 1220 |
+| Members and ropes (PHY-004, PHY-007) | tests/test_native_adapter.cpp | 1701 |
+| Model change events (PHY-008, ruling 40) | tests/test_native_adapter.cpp | 2050 |
+| JSON reader | tests/test_native_adapter.cpp | 2236 |
+| Static start (PHY-038; ENG-054) | tests/test_native_adapter.cpp | 2348 |
+| Integrator tier (PHY-038, TST-051; ENG-055) | tests/test_native_adapter.cpp | 2707 |

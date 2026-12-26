@@ -496,8 +496,8 @@ def test_g1_on_the_slow_path_archives_the_same_data_sets_bit_for_bit(tmp_path: P
     python = _datasets(slow.archive)
     assert sorted(plain) == sorted(python)
     differing = [name for name in plain if plain[name] != python[name]]
-    # Every data set is identical; two root attributes differ: `signals_slow_path` (the identity) and `meta_notes`
-    # (the report's notes, which gain the slow-path line).
+    # Every data set is identical; three root attributes differ: `signals_slow_path` (the identity), `meta_notes` (the
+    # report's notes, which gain the slow-path line) and `meta_notes_plain`, their plain texts in the same order.
     assert differing == []
     attributes = _root_attributes(slow.archive)
     plain_attributes = _root_attributes(default.archive)
@@ -506,7 +506,7 @@ def test_g1_on_the_slow_path_archives_the_same_data_sets_bit_for_bit(tmp_path: P
         for key in set(attributes) | set(plain_attributes)
         if key not in attributes or key not in plain_attributes or str(attributes[key]) != str(plain_attributes[key])
     )
-    assert changed == ["meta_notes", "signals_slow_path"]
+    assert changed == ["meta_notes", "meta_notes_plain", "signals_slow_path"]
     assert str(attributes["signals_slow_path"]) == SLOW_TYPES
     assert slow.report is not None
     lines = [line for line in slow.report.notes if line.startswith("slow path:")]

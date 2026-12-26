@@ -28,6 +28,10 @@ transmission's driven joint, whose one drive is the transmission's, or any prism
 the brake and the joint (ruling 29). A payload welded to a carrier (mid-run attach or release) is a separate free
 body and enters no m.
 
+What is wrong with the design alone is told before a run comes here, all of it and with what to do about it
+(`mechsim/builder/preflight.py`, DES-058). The same conditions (`mechsim/builder/run_rules.py`) are asked here again for
+a caller that wires a build by hand, and named without advice.
+
 Firmware event-log entries whose code the design names in `firmware.event_codes` are collected by the runner party
 from `controller.pin_outputs` and recorded as `controller` events of that name, the argument decoded by the entry's
 kind (DES-045, ruling 28): `axis` the instance of the pulse_output binding with that channel, `fault` and `state` the
@@ -66,9 +70,24 @@ from mechsim.builder.application import (
     application_sources,
     sources_digest,
 )
-from mechsim.builder.preflight import FRAME_BITS, FRAME_PULSES
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
+from mechsim.builder.run_rules import (
+    FRAME_BITS,
+    FRAME_PULSES,
+    SIGNIFICANT_DIGITS,
+    brake_fault,
+    carried_selections,
+    carried_words,
+    has_curve,
+    imu_rates,
+    modelled,
+    moves_nothing,
+    readable_joint,
+    shaft_joint,
+    turns_several,
+    whole_hertz,
+)
 from mechsim.builder.wiring import core_type as core_type
 from mechsim.design.chip import CHIPS_DIR, Chip, ChipEmulation, shipped_chips
 from mechsim.design.schema import design_registry
@@ -89,6 +108,7 @@ from mechsim.library.registry import (
     WATCHDOG,
     Registry,
     built_in_of,
+    not_given,
 )
 from mechsim.library.schema import (
     CatalogPart,
@@ -100,9 +120,10 @@ from mechsim.library.schema import (
 )
 from mechsim.physics.driven import driven_inertia
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
+from mechsim.run_lines import Approximation, Plain
 from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
-from mechsim.testing.schema import ROOT
+from mechsim.testing.schema import ROOT as ROOT
 from mechsim.textfiles import write_fresh
 
 STAGES: dict[str, Any] = {
@@ -385,12 +406,11 @@ def revolute_offset(orientation: Sequence[float], axis: Sequence[float]) -> floa
 
 
 def _coordinate(place: JointPlace, instance: str) -> Any:
+    if not readable_joint(place.kind):
+        raise WiringError(f"sensor '{instance}': senses a {place.kind} joint; only revolute and prismatic are read")
+    kind = core.CoordinateKind.angular
     if place.kind == "prismatic":
         kind = core.CoordinateKind.linear
-    elif place.kind == "revolute":
-        kind = core.CoordinateKind.angular
-    else:
-        raise WiringError(f"sensor '{instance}': senses a {place.kind} joint; only revolute and prismatic are read")
     if kind == core.CoordinateKind.linear:
         return core.JointCoordinate(kind, place.body, place.parent, list(place.axis))
     if place.offset is None:
@@ -399,10 +419,10 @@ def _coordinate(place: JointPlace, instance: str) -> Any:
 
 
 def _shaft_joint(instance: InstanceWiring) -> str:
-    for mount in instance.mounts:
-        if mount.kind == "shaft" and mount.joint is not None:
-            return mount.joint
-    raise WiringError(f"actuator '{instance.name}': no shaft mount bound to a joint")
+    joint = shaft_joint((mount.kind, mount.joint) for mount in instance.mounts)
+    if joint is None:
+        raise WiringError(f"actuator '{instance.name}': no shaft mount bound to a joint")
+    return str(joint)
 
 
 def axial_inertia(body: Body) -> float:
@@ -419,7 +439,7 @@ def axial_inertia(body: Body) -> float:
 
 # ===== Component parameters =================================================
 def _value(instance: InstanceWiring, name: str) -> float | bool:
-    if name not in instance.parameters:
+    if len(not_given(instance.parameters, name)) > 0:
         raise WiringError(
             f"instance '{instance.name}': part '{instance.part}' of type '{instance.type}' gives no '{name}' at its "
             "tier"
@@ -431,12 +451,12 @@ def built_in_values(instance: InstanceWiring) -> dict[str, Any]:
     """The part values the instance's C++ built-in reads, by the parameters' names in the catalog
     (`library.registry.BUILT_INS`): each it needs, an error when the part does not give it, and each other the part's
     tier gives."""
-    built_in = BUILT_INS.get(core_type(instance))
-    if built_in is None:
+    if not modelled(core_type(instance)):
         raise WiringError(
             f"instance '{instance.name}': type '{instance.type}' has no signal-layer model: no C++ built-in is named "
             f"'{core_type(instance)}'; known: {', '.join(sorted(BUILT_INS))}"
         )
+    built_in = BUILT_INS[core_type(instance)]
     needed = {name: _value(instance, name) for name in built_in.needs}
     return {**needed, **{name: value for name, value in instance.parameters.items() if name in built_in.reads()}}
 
@@ -478,27 +498,22 @@ def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace],
         raise WiringError(f"brake '{instance.name}': acts on no joint of the model (DES-043 acts_on)")
     place = places[joint]
     params: dict[str, Any] = {**built_in_values(instance), "joint": place.body}
-    if place.kind == "revolute":
-        driven = [item for item in model.transmissions if item.shaft_joint == joint]
-        if len(driven) == 0:
-            return params
-        if len(driven) > 1:
-            raise WiringError(f"brake '{instance.name}': shaft joint '{joint}' drives {len(driven)} transmissions")
-        shaft = _child_of(model, joint)
-        c = driven_per_shaft_radian(driven[0])
-        driven_child = _child_of(model, driven[0].driven_joint).name
-        if driven[0].type == "gear_pair":
-            params["inverse_inertia"] = 1.0 / (axial_inertia(shaft) + driven_inertia(model, driven_child) * c * c)
-            return params
-        params["inverse_inertia"] = 1.0 / (axial_inertia(shaft) + _subtree_mass(model, driven_child) * c * c)
-        return params
-    line = undrivable_brake(instance, model)
+    line = undrivable_brake(instance, places, model)
     if line is not None:
         raise WiringError(line)
-    raise WiringError(
-        f"brake '{instance.name}': acts on {place.kind} joint '{joint}'; a brake acts on a revolute (shaft) joint "
-        "(ruling 29)"
-    )
+    driven = [item for item in model.transmissions if item.shaft_joint == joint]
+    if len(driven) == 0:
+        return params
+    if turns_several(driven):
+        raise WiringError(f"brake '{instance.name}': shaft joint '{joint}' drives {len(driven)} transmissions")
+    shaft = _child_of(model, joint)
+    c = driven_per_shaft_radian(driven[0])
+    driven_child = _child_of(model, driven[0].driven_joint).name
+    if driven[0].type == "gear_pair":
+        params["inverse_inertia"] = 1.0 / (axial_inertia(shaft) + driven_inertia(model, driven_child) * c * c)
+        return params
+    params["inverse_inertia"] = 1.0 / (axial_inertia(shaft) + _subtree_mass(model, driven_child) * c * c)
+    return params
 
 
 def _with_mass(model: PhysicsModel, name: str, mass: float) -> PhysicsModel:
@@ -685,13 +700,16 @@ def component_parameters(
         place = places[senses.joint]
         params: dict[str, Any] = {**values, "coordinate": _coordinate(place, instance.name)}
         if built_in == LIMIT_SWITCH:
-            if senses.position is None or senses.actuate_above is None:
-                raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
+            # What the design's schema asks under `senses`, by the type's declaration held to the same table (LIB-008).
+            needed = {name: getattr(senses, name) for name in BUILT_INS[built_in].required}
+            missing = [name for name, value in needed.items() if value is None]
+            if len(missing) > 0:
+                raise WiringError(f"limit switch '{instance.name}': needs {' and '.join(missing)} (DES-043)")
             offset = 0.0
             if place.offset is not None:
                 offset = place.offset
-            params["position"] = senses.position + offset
-            params["actuate_above"] = senses.actuate_above
+            params["position"] = needed["position"] + offset
+            params["actuate_above"] = needed["actuate_above"]
         else:
             params["reversed"] = senses.reversed
             if "resolution" in instance.length_parameters:
@@ -702,9 +720,9 @@ def component_parameters(
     if built_in == STEPPER:
         shaft = _shaft_joint(instance)
         transmissions = [item.name for item in model.transmissions if item.shaft_joint == shaft]
-        if len(transmissions) != 1:
+        if moves_nothing(transmissions) or turns_several(transmissions):
             raise WiringError(f"actuator '{instance.name}': {len(transmissions)} transmissions on shaft '{shaft}'")
-        if len(instance.torque_speed) == 0:
+        if not has_curve(instance.torque_speed):
             raise WiringError(
                 f"actuator '{instance.name}': part '{instance.part}' of type '{instance.type}' has no torque-speed "
                 f"curve, which the C++ built-in '{built_in}' needs"
@@ -759,13 +777,8 @@ def _injection(fault: ScheduledFault, base_rate: Fraction) -> Any:
 # ===== Buses and frame devices ==============================================
 def _imu_rate_tables(name: str, part: CatalogPart) -> dict[str, str]:
     """The rate tables that gate a serial IMU's accelerometer and gyroscope outputs, from its part's data registers."""
-    tables: dict[str, str] = {}
-    device = part.serial_device
-    if device is not None:
-        for register in device.registers:
-            if isinstance(register, DataRegister) and register.output in ("accel_x", "gyro_x"):
-                tables[register.output.replace("_x", "_rate")] = register.rate
-    if set(tables) != {"accel_rate", "gyro_rate"}:
+    tables = imu_rates(part)
+    if tables is None:
         raise WiringError(f"serial imu '{name}': part '{part.name}' has no data registers for accel_x and gyro_x")
     return tables
 
@@ -858,10 +871,12 @@ def bus_bindings(
         instance = instances[frame.component]
         part = registry.part(instance.part)
         facet = part.frame_device
-        if facet is None or facet.word_bits != FRAME_BITS or not facet.signed:
-            raise WiringError(f"frame device '{frame.component}': the native frame channel carries 24-bit signed words")
+        if facet is None or not carried_words(facet):
+            raise WiringError(
+                f"frame device '{frame.component}': the native frame channel carries {FRAME_BITS}-bit signed words"
+            )
         by_pulses = {item.pulses: item for item in facet.selections}
-        if set(by_pulses) != set(FRAME_PULSES):
+        if not carried_selections(facet):
             raise WiringError(f"frame device '{frame.component}': selections must be 25, 26 and 27 pulses")
         rate = Fraction(frame.data_rate).limit_denominator(1_000_000)
         binding = core.FrameBinding()
@@ -979,7 +994,7 @@ def firmware_source(build: CoreBuild) -> FirmwareSource:
     firmware = build.design.firmware
     if firmware is None or build.chip is None:
         raise WiringError("the design has no firmware")
-    problems = application_problems(build.design, build.chip.channels_header)
+    problems = application_problems(build.design, build.chip.channels_header, ROOT / str(firmware.path))
     if len(problems) > 0:
         raise WiringError("\n".join(problems))
     return FirmwareSource(ROOT / str(firmware.path), app_target(build), application_folder(build.design))
@@ -1211,7 +1226,7 @@ def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> 
     source = firmware_source(build)
     if build.chip is None:
         raise WiringError("the design has no firmware")
-    if control_rate.denominator != 1:
+    if not whole_hertz(control_rate):
         raise WiringError(f"control rate {control_rate} Hz is not a whole number of hertz")
     tick_hz = int(control_rate)
     channels = core.ChannelMap()
@@ -1481,7 +1496,7 @@ def emulated_runtime(
     path = renode.path or os.environ.get("MECHSIM_RENODE_PATH")
     if path is None:
         raise WiringError("emulated mode: no Renode (controller.renode.path, or MECHSIM_RENODE_PATH)")
-    if control_rate.denominator != 1:
+    if not whole_hertz(control_rate):
         raise WiringError(f"control rate {control_rate} Hz is not a whole number of hertz")
     tick_hz = int(control_rate)
     chip_dir = CHIPS_DIR / chip.name
@@ -1643,7 +1658,7 @@ def signal_layer(
         config.controller_rate = core.Rate(control_rate.numerator, control_rate.denominator)
     config.seed = seed
     for instance in wiring.instances:
-        line = undrivable_brake(instance, model)
+        line = undrivable_brake(instance, places, model)
         if line is not None:
             raise WiringError(line)
     table = core.PinBindingTable()
@@ -1755,11 +1770,11 @@ def unevaluated_tiers(kind: ComponentType) -> tuple[str, ...]:
     return tuple(tier.name for tier in kind.tiers[1:] if set(tier.parameters).isdisjoint(built_in.reads()))
 
 
-def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
+def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[Approximation]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
     (`unevaluated_tiers`, SIG-031): the results are those of the highest evaluated tier below it."""
     registry = design_registry(build.design, registry)
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for instance in build.wiring.instances:
         if instance.category not in STAGES or not registry.has_part(instance.part):
             continue
@@ -1774,8 +1789,67 @@ def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> l
                 break
             if candidate.name not in skipped:
                 lower = candidate.name
-        lines.append(f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s")
+        detail = f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s"
+        text = f"the part states `tier: {tier}`, which is not simulated: results are those of `{lower}`. Nothing to do."
+        lines.append(Approximation(detail, Plain(text, "Component", ((instance.name, ""),))))
     return lines
+
+
+def undamped_motors(build: CoreBuild | None) -> frozenset[str]:
+    """The shaft joints of the steppers whose part states no damping."""
+    if build is None:
+        return frozenset()
+    return frozenset(
+        _shaft_joint(instance)
+        for instance in build.wiring.instances
+        if core_type(instance) == STEPPER and not float(_value(instance, "viscous_damping")) > 0.0
+    )
+
+
+# The longest physics step (s) in which a stepper's lost steps and `torque_margin` are judged without a line, from 108
+# random screw drives (SIG-033).
+MOTOR_STEP = 2e-4
+
+
+def motor_step(step: Fraction) -> str:
+    """The longest physics step up to `MOTOR_STEP`, in ms, that is a whole part of `step` (s) and can be written out: a
+    run takes only whole parts of the firmware's tick (`rate_refusal`), and `step` is one. A step of a case has at most
+    `SIGNIFICANT_DIGITS` digits, so a tenth, a hundredth and so on of it always can."""
+    parts = math.ceil(step / Fraction(repr(MOTOR_STEP)))
+    while True:
+        part = 1000 * step / parts
+        text = f"{float(part):.{SIGNIFICANT_DIGITS}g}"
+        if Fraction(text) == part:
+            return text
+        parts += 1
+
+
+def stepper_step_lines(build: CoreBuild, step: Fraction, static_start: bool = False) -> tuple[Approximation, ...]:
+    """One line per stepper in a run whose physics step (s) is longer than `MOTOR_STEP`: its drive, the detent's tangent
+    at the angle predicted for the step's end, is renewed once per physics step however many engine steps follow it
+    (SIG-033, PHY-034). `static_start` whether the run starts at rest, which a finer step can refuse (ENG-054)."""
+    if step <= Fraction(repr(MOTOR_STEP)):
+        return ()
+    end = "."
+    if static_start:
+        end = "; if `static_start` fails, do as the error says."
+    text = (
+        "lost steps and `torque_margin` can be wrong at this time step. Judge both with "
+        f"`rates: {{physics_step: {motor_step(step)} ms}}`, not more `substeps`{end}"
+    )
+    lines: list[Approximation] = []
+    for instance in build.wiring.instances:
+        if core_type(instance) != STEPPER:
+            continue
+        detail = (
+            f"motor '{instance.name}': the detent tangent (K, rest) at the angle predicted for the step's end is "
+            f"renewed once per physics step of {float(step):.6g} s (SIG-033, PHY-034): what the rotor does within the "
+            "step is not in the torque margin nor in the loss of synchronism, and with more engine steps per physics "
+            "step the held tangent can feed the rotor's swing until steps are lost that the machine keeps; judged at "
+            f"{MOTOR_STEP:g} s or less"
+        )
+        lines.append(Approximation(detail, Plain(text, "Motor", ((instance.name, ""),))))
+    return tuple(lines)
 
 
 @dataclass(frozen=True)
@@ -1823,17 +1897,24 @@ def _component(
 
 
 # ===== Event and operator wiring ============================================
-def undrivable_brake(instance: InstanceWiring, model: PhysicsModel) -> str | None:
-    if core_type(instance) != BRAKE or instance.acts_on is None:
+def undrivable_brake(instance: InstanceWiring, places: Mapping[str, JointPlace], model: PhysicsModel) -> str | None:
+    """Why the brake cannot hold the joint it acts on; None for one that can, and for any other component."""
+    joint = instance.acts_on
+    if core_type(instance) != BRAKE or joint is None or joint not in places:
         return None
     driven = {item.driven_joint: item.name for item in model.transmissions}
-    if instance.acts_on not in driven:
-        return None
-    return (
-        f"brake '{instance.name}': cannot be applied on joint '{instance.acts_on}': it is driven by transmission "
-        f"'{driven[instance.acts_on]}' and its transmission's drive is the one drive there (PHY-034); joint "
-        f"'{instance.acts_on}' would be unheld while its motor is off, so the brake belongs on the shaft joint"
-    )
+    fault = brake_fault(joint, places[joint].kind, driven)
+    if fault == "moved":
+        return (
+            f"brake '{instance.name}': cannot be applied on joint '{joint}': it is driven by transmission "
+            f"'{driven[joint]}' and its transmission's drive is the one drive there (PHY-034)"
+        )
+    if fault == "type":
+        return (
+            f"brake '{instance.name}': acts on {places[joint].kind} joint '{joint}'; a brake acts on a revolute "
+            "(shaft) joint (ruling 29)"
+        )
+    return None
 
 
 def design_chip(build: CoreBuild) -> Chip | None:

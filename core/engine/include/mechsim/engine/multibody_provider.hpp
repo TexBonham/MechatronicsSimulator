@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mechsim/engine/contact.hpp"
@@ -49,12 +50,16 @@ struct ConstraintOutput {
     double rotational_error = 0.0;     // after projection, rad
 };
 
-// One contact point at the step's start state (ENG-020, ENG-027); body -1 is the world.
+// One contact point (ENG-020, ENG-027), its place, normal and depth at the step's start; body -1 is the world.
 struct ContactOutput {
     Eigen::Index body_a = -1;
     Eigen::Index body_b = -1;
     Eigen::Vector3d point = Eigen::Vector3d::Zero();  // world, m
-    Eigen::Vector3d force = Eigen::Vector3d::Zero();  // on body_a, world, N
+    // On body_a, world, N, as the step applied it (contact.hpp, Force in the step): zero for a point without a normal
+    // force at the start, a pull at most in the step in which the contact opens. In a held step the force at the start;
+    // on the second-order tier the impulse of the point's rows / h, what that step applied; from contacts(q, v) the law
+    // at (q, v).
+    Eigen::Vector3d force = Eigen::Vector3d::Zero();
     Eigen::Vector3d normal = Eigen::Vector3d::UnitZ();  // unit, world, from a to b
     double depth = 0.0;                                // penetration, m
 };
@@ -66,7 +71,8 @@ enum class ModelChange : std::uint8_t {
     ConstraintDisabled,  // target constraint
     LoadReleased,        // source Constraint: target constraint; Rope: target rope (its to_body end);
                          // Payload: target payload body, index the carrier it left
-    RopeSnapped,         // target rope, index segment, value tension (N), limit breaking tension (N)
+    RopeSnapped,         // target rope, index segment, value the force the step applied along it (N), limit
+                         // breaking tension (N) (rope.hpp, Snap)
     PayloadAttached,     // target payload body, index carrier (-1 the world) (ENG-035)
     PayloadMass          // target payload body, value mass (kg) (ENG-035)
 };
@@ -81,7 +87,7 @@ struct ModelChangeEvent {
     double value = 0.0;
     double limit = 0.0;
     double time = 0.0;  // s: a requested change takes effect at this time (the next step's start); a snap at the
-                        // end of the step whose tension exceeded the limit
+                        // end of the step whose applied force exceeded the limit
     LoadSource source = LoadSource::Constraint;  // LoadReleased only
 };
 
@@ -91,11 +97,11 @@ struct MultibodyOutputs {
     std::vector<ConstraintOutput> constraints;
     std::vector<ContactOutput> contacts;
     std::vector<TransmissionOutput> transmissions;  // at the end state, slip offset advanced by the step
-    // Per model.members, like joints at the step's start state but for a rope's force, the one the step applied
-    // (ENG-030, ENG-047).
+    // Per model.members, like joints: at the step's start configuration, every force the one the step applied (ENG-030;
+    // rope.hpp, contact.hpp and drag.hpp, Force in the step).
     std::vector<MemberOutput> members;
     std::vector<RopeOutput> ropes;      // per model.ropes, at the end state (PHY-004); joints carry the step's force
-    std::vector<PayloadOutput> payloads;   // one per attachment, at the step's start state (ENG-035)
+    std::vector<PayloadOutput> payloads;   // one per attachment, the weld's force as the step applied it (ENG-035)
     std::vector<CarriedLoadOutput> carried;  // per carried joint, member order, the pair applied this step (ENG-052)
     std::vector<ModelChangeEvent> events;  // changes applied in this step and snaps detected at its end
     double time = 0.0;  // end of the step, s
@@ -103,6 +109,9 @@ struct MultibodyOutputs {
     // 1 when the start set held (always without ropes, a transmission's efficiency re-solve and a joint drive's
     // opened or closed flank, joint_backlash.hpp, aside).
     int rope_passes = 0;
+    // How often a set of taut segments came back in the step (rope.hpp, A set that comes back): 0 in a step solved in
+    // full; from 1 some segments are judged by their pull, from 2 they pull without their transverse term.
+    int rope_returns = 0;
 };
 
 struct ConstraintError {
@@ -235,6 +244,10 @@ public:
     // Generalized force at q of the carried joints' rerouted pairs with the loads the next step applies (ENG-052);
     // before the first step, the first step's static loads at (q, 0).
     [[nodiscard]] Eigen::VectorXd carried_generalized_forces(const Eigen::VectorXd& q) const;
+    // Whether a run's first step from `before`, of length h and with the joint drives as they stand, passes the check
+    // of the carried loads (ENG-052) that ends it with CarriedLagError otherwise: that same check on a copy, so this
+    // provider is as it was. Shorter steps are refused sooner, but not strictly: ask each length that is to be taken.
+    [[nodiscard]] bool carried_start_taken(const State& before, double h) const;
     // The carried masses' block of the generalized mass matrix at q, the sum of m_c G^T G (ENG-052, member_loads.hpp
     // Carried mass): (1/2) v^T B v is the kinetic energy of the carried masses' deflection motion. Zero without
     // carried joints.
@@ -308,10 +321,11 @@ private:
                                      const spatial::Vector6d& base_acceleration,
                                      const std::vector<spatial::Vector6d>& external, bool velocity_terms,
                                      std::vector<spatial::Vector6d>& body_forces) const;
-    // The step just solved, as its implicit terms read it: the start configuration's kinematics at the solved velocity
-    // (a Free root's before its carry, record_free_transport), and h.
+    // The step just solved, as its implicit terms read it: the start configuration, the solved velocity (a Free root's
+    // before its carry, record_free_transport), and h.
     struct SolvedStep {
-        const Kinematics& kin;
+        const Eigen::VectorXd& q;
+        const Eigen::VectorXd& v;
         double h;
     };
     // Ropes at the force `solved` applied (rope.hpp, Force in the step), or, null, at kin's own state.
@@ -321,16 +335,43 @@ private:
     [[nodiscard]] spatial::Matrix6Xd world_jacobian(const Kinematics& kin, Eigen::Index body) const;
     [[nodiscard]] ConstraintRows constraint_rows(const Kinematics& kin, Eigen::Index constraint) const;
     [[nodiscard]] std::vector<ConstraintRows> all_rows(const Kinematics& kin) const;
-    // Which rope force the recorded reactions carry: the one a backward Euler step applied, or the one at the step's
-    // start (a held step, where they are the same, and the second-order tier, whose step is another equation).
-    enum class RopeReading : std::uint8_t { AsApplied, AtStart };
-    void record_outputs(const State& before, const State& after, double h, RopeReading ropes);
+    // Which force of a rope, a contact, a payload weld and the air the outputs carry: the one a backward Euler step
+    // applied, or the one at the step's start (a held step, whose velocity is zero throughout, and the second-order
+    // tier, whose step is another equation; its contacts are its rows' impulse / h either way).
+    enum class ForceReading : std::uint8_t { AsApplied, AtStart };
+    void record_outputs(const State& before, const State& after, double h, ForceReading reading);
+    // Contacts, air drag and payload welds of the step (null: at its start) into external and the outputs.
+    void record_step_forces(const Kinematics& kin, const SolvedStep* solved, std::vector<spatial::Vector6d>& external);
     [[nodiscard]] TransmissionCoupling coupling(Eigen::Index transmission, const Eigen::VectorXd& q,
                                                 const Eigen::VectorXd& v) const;
     void add_transmission_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     [[nodiscard]] Eigen::MatrixXd point_jacobian(const Kinematics& kin, Eigen::Index body,
                                                  const Eigen::Vector3d& point) const;
-    std::vector<ContactOutput> add_contact_terms(const Kinematics& kin, const Eigen::VectorXd& v,
+    // Terms of the last evaluate as record_step_forces reads them: the law, the map from v to the rate it reads and
+    // that rate at the step's start.
+    struct ContactRecord {
+        ContactOutput output;      // force at the start, or the second-order tier's
+        ContactForce law;          // inactive: nothing in the step beyond output.force
+        Eigen::MatrixXd jacobian;  // G = J_b(p) - J_a(p), 3 x nv
+        Eigen::Vector3d rate = Eigen::Vector3d::Zero();
+    };
+    struct WeldRecord {
+        PayloadOutput output;      // force at the start
+        WeldForce law;             // zero once released
+        Eigen::Vector3d point = Eigen::Vector3d::Zero();  // payload com, world
+        spatial::Matrix6Xd jacobian;                      // g, [angular; com point]
+        spatial::Vector6d rate = spatial::Vector6d::Zero();
+    };
+    struct DragRecord {
+        DragForce law;
+        Eigen::MatrixXd jacobian;  // of the reference point, 3 x nv
+        Eigen::Vector3d rate = Eigen::Vector3d::Zero();
+        // The bodies and world points the force acts at, each taking `share` of it: a body's com, or a rope segment's
+        // ends (a half each; the world's half is in no body).
+        double share = 1.0;
+        std::vector<std::pair<Eigen::Index, Eigen::Vector3d>> points;
+    };
+    std::vector<ContactRecord> add_contact_terms(const Kinematics& kin, const Eigen::VectorXd& v,
                                                  DynamicsTerms& terms) const;
     void add_attachment_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     // The default tier's Free update (ENG-011, briefs M4-E15, M4-E15b; derivation in multibody_provider.cpp, section
@@ -351,27 +392,65 @@ private:
     [[nodiscard]] StaticTrial static_trial(double t, const Eigen::VectorXd& q, double step, const Eigen::MatrixXd& raw,
                                            const StaticSetup& setup);
     [[nodiscard]] Eigen::VectorXd static_residual(double t, const Eigen::VectorXd& q) const;
-    [[nodiscard]] Eigen::MatrixXd static_tangent(double t, const Eigen::VectorXd& q);
+    [[nodiscard]] Eigen::MatrixXd static_tangent(double t, const Eigen::VectorXd& q, bool hold_ropes);
+    StaticStartResult solve_static_start(State& state, bool hold_ropes);
+    // What the start's errors call a coordinate: `coordinate_label`, a rope's node by the rope's name.
+    [[nodiscard]] std::string start_label(Eigen::Index dof) const;
+    // Each rope that ends on the coordinate's body and is slack at q, for the start's error; empty for none.
+    [[nodiscard]] std::string slack_ropes_at(const Eigen::VectorXd& q, Eigen::Index dof) const;
     [[nodiscard]] std::vector<spatial::Vector6d> static_carried_loads_at(const Eigen::VectorXd& q) const;
     [[nodiscard]] RopePoint rope_point(const Kinematics& kin, Eigen::Index body, const Eigen::Vector3d& local,
                                        bool jacobian) const;
     [[nodiscard]] std::vector<RopePoint> rope_points(const Kinematics& kin, Eigen::Index rope, bool jacobian) const;
     [[nodiscard]] std::vector<RopeSegment> rope_segments(const std::vector<RopePoint>& points,
                                                          Eigen::Index rope) const;
+    // F of every segment of a rope on its upper end (rope.hpp, Force in the step), zero outside the set: with `ends`,
+    // the rope's points at the start configuration and the solved rates, as the step of h applied it; without, the
+    // start's.
+    [[nodiscard]] std::vector<Eigen::Vector3d> rope_forces(Eigen::Index rope, const std::vector<RopePoint>& points,
+                                                           const std::vector<RopeSegment>& segments,
+                                                           const std::vector<RopePoint>& ends, double h) const;
+    // F . n per rope and segment, what a snap is judged by (rope.hpp, Snap); empty for a rope that never breaks.
+    [[nodiscard]] std::vector<std::vector<double>> rope_pulls(const Kinematics& kin, const SolvedStep* solved) const;
     void add_rope_wrenches(const Kinematics& kin, const SolvedStep* solved,
                            std::vector<spatial::Vector6d>& wrenches) const;
     void add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const;
     void validate_drag_model() const;
     [[nodiscard]] std::vector<std::string> drag_owners() const;
     void add_drag_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
-    struct DragRecord {
-        Eigen::Index body = 0;
-        Eigen::Vector3d point = Eigen::Vector3d::Zero();  // world
-        Eigen::Vector3d force = Eigen::Vector3d::Zero();  // world, start-of-step value
+    // Per rope, per segment (from end first), a flag.
+    using RopeFlags = std::vector<std::vector<std::uint8_t>>;
+    // 1 when the segment's length at (q, v) is at or above its rest length.
+    [[nodiscard]] RopeFlags rope_length_set(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    // The set to solve the step with after rope_set_ ended at `after`; rope_set_ itself when the two agree (rope.hpp,
+    // Taut set; once a set has come back, A set that comes back).
+    [[nodiscard]] RopeFlags rope_next_set(const State& before, const State& after, double h) const;
+    [[nodiscard]] static double stretch_band(const RopePoint& a, const RopePoint& b, double h);
+    // rope.hpp, Energy from nothing: of the step that began at time, the share made of energy (E, J) and the most a
+    // segment that pulled turned, rad.
+    struct RopeWork {
+        double share = 0.0;
+        double energy = 0.0;
+        double turn = 0.0;
+        double time = 0.0;
     };
-    // Per rope, per segment (from end first): 1 when the segment's length at (q, v) is at or above its rest length.
-    [[nodiscard]] std::vector<std::vector<std::uint8_t>> rope_length_set(const Eigen::VectorXd& q,
-                                                                         const Eigen::VectorXd& v) const;
+    // A body a rope ends on and the force the rope pulled it with in the step, N.
+    struct RopeEnd {
+        Eigen::Index rope = -1;
+        Eigen::Index body = -1;
+        double pull = 0.0;
+    };
+    void weigh_ropes(const State& before, const State& after, double h);
+    [[nodiscard]] double solve_loss(const Kinematics& start, const Kinematics& solved, Eigen::Index body) const;
+    [[nodiscard]] std::string unresolved_rope(Eigen::Index rope, const RopeWork& work, double h) const;
+    // A set came back: the segments that differ between the sets from first to last (those of the cycle) are judged by
+    // their pull from here. Whether that changed the step's terms.
+    bool rope_set_returned(std::vector<RopeFlags>::const_iterator first, std::vector<RopeFlags>::const_iterator last);
+    [[nodiscard]] std::string judged_segments() const;
+    // What a segment of the set pulls with in the step.
+    [[nodiscard]] RopeStepForce rope_segment_pull(Eigen::Index rope, Eigen::Index segment, const RopeSegment& seg) const;
+    // The velocity the step solved: v of its end, a Free root's before its carry.
+    [[nodiscard]] Eigen::VectorXd solved_velocity(const State& after) const;
     // Whether segment s of rope r is taut in the step: the step's set while step() settles it, else seg's length.
     [[nodiscard]] bool rope_segment_in_set(Eigen::Index rope, Eigen::Index segment, const RopeSegment& seg) const;
     void setup_members_and_ropes();
@@ -391,6 +470,7 @@ private:
     void add_carried_momentum_force(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void prepare_carried(const State& before, double h);
     void check_carried_stability(const State& before, double h);
+    [[nodiscard]] std::string carried_subject(Eigen::Index member, Eigen::Index body) const;
     void compute_member_compliance(const Kinematics& kin, const Eigen::MatrixXd& modes,
                                    const Eigen::VectorXd& omega_squared, const Eigen::MatrixXd& modal_damping,
                                    double h);
@@ -496,11 +576,17 @@ private:
     std::vector<double> rope_rest_;                 // per rope, current rest length, m
     std::vector<std::uint8_t> rope_attached_;       // per rope, to_body attachment held
     std::vector<double> rope_held_tension_;         // per rope, RopeOutput::held_tension
+    std::vector<std::vector<double>> rope_pulls_;   // rope_pulls of the step recorded last
     // The taut set of the step in progress (rope.hpp, Taut set), read by the rope terms only while rope_set_active_.
     // Mutable for the second-order tier only: its evaluations swap in their smooth set and restore it (brief
     // M4-E12b2, Part B); the default tier's code never writes it from a const member.
-    mutable std::vector<std::vector<std::uint8_t>> rope_set_;
+    mutable RopeFlags rope_set_;
     bool rope_set_active_ = false;
+    RopeFlags rope_judged_;  // while a step's set has come back: the segments judged by their pull; else empty
+    int rope_returns_ = 0;   // how often a set has come back in this step
+    std::vector<RopeWork> rope_work_;   // per rope, of the step in progress; empty on the second-order tier
+    std::vector<RopeWork> rope_worst_;  // per rope, the step of the largest share since load
+    bool rope_run_returned_ = false;    // a set has come back in some step since load
     std::vector<ModelChangeEvent> pending_events_;  // listed in the next step's outputs
     struct CarriedJoint {
         Eigen::Index member = 0;
@@ -554,11 +640,9 @@ private:
     ContactModel contact_model_;
     std::vector<Shape> contact_shapes_;
     std::vector<WeldAttachment> attachments_;
-    mutable std::vector<ContactOutput> contact_cache_;   // from the last evaluate
-    mutable std::vector<DragRecord> drag_cache_;         // from the last evaluate (ENG-053)
-    mutable std::vector<PayloadOutput> payload_cache_;   // from the last evaluate
-    mutable std::vector<spatial::Vector6d> attachment_wrench_;  // on the payload, world-aligned [torque; force]
-    mutable std::vector<Eigen::Vector3d> attachment_point_;     // payload com, world
+    mutable std::vector<ContactRecord> contact_cache_;  // from the last evaluate, or record_unilateral
+    mutable std::vector<DragRecord> drag_cache_;        // from the last evaluate (ENG-053)
+    mutable std::vector<WeldRecord> weld_cache_;        // from the last evaluate, attachments_ order
     // Second-order tier (brief M4-E12b): evaluate leaves contact and joint friction out while set (the tier's smooth
     // class); the contact records of the step's unilateral rows (UnilateralRows::records indexes them), cleared by
     // evaluate_smooth at each step's start.
@@ -597,6 +681,8 @@ private:
     [[nodiscard]] Eigen::VectorXd tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
                                                   double moment) const;
     [[nodiscard]] bool carried_parent_fixed(const CarriedJoint& joint) const;
+    // The world, or a body that only Fixed joints hold to it.
+    [[nodiscard]] bool fixed_to_world(Eigen::Index body) const;
     mutable std::vector<std::vector<std::uint8_t>> tier_rope_smooth_;
     [[nodiscard]] std::int64_t tier_key(const TierPoint& point, const std::vector<std::int64_t>& taken) const;
     mutable bool tier_smooth_ = false;

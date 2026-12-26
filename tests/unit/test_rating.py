@@ -28,6 +28,7 @@ from mechsim.integrity.plugin import (
     weld_settle,
 )
 from mechsim.physics.native import translate
+from mechsim.run_lines import note_text
 from tests.reference.spec_tolerances import INT_039
 from tests.reference.test_integrity_checks import inputs
 from traceability import split_row
@@ -79,6 +80,7 @@ def test_a_tool_within_its_rating_has_a_line_that_nothing_stores() -> None:
     for load, capacity, said in loads:
         result = Rating().evaluate(run(tool("tool", "hook", capacity, 0.0, load, 0.0)), NoParameters(), 1)
         assert result.remarks == (f"rated load of 'tool' (INT-039): at most {said} (part a_part)",)
+        assert note_text(result.remarks[0]) == f"rated load of 'tool': at most {said} (part a_part)."
         assert result.notes == ()
         assert result.rows[0].flags == ()
     over = Rating().evaluate(run(tool("tool", "hook", 1.0, 0.0, 10.1, 0.0)), NoParameters(), 1)
@@ -111,6 +113,11 @@ def test_the_row_holds_the_first_peak_of_the_forces_size_times_the_load_factor()
     assert notes == (
         "rated load of 'tool' (INT-039): FLAGGED (fail): at 0.001 s the payload pulls as hard as 0.6 kg at rest (5 N, "
         "load factor 1.2), above the capacity of 0.5 kg (part a_part, a placeholder value)",
+    )
+    assert note_text(notes[0]) == (
+        "rated load of 'tool': FLAGGED: at 0.001 s the payload pulls as hard as 0.6 kg at rest (5 N, load factor 1.2), "
+        "above the capacity of 0.5 kg (part a_part, a placeholder value). The case fails for it where a criterion asks "
+        "for `rated_load:tool`."
     )
 
 

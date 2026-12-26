@@ -19,6 +19,7 @@ from mechsim.physics.neutral import PhysicsModel
 from mechsim.record.archive import RunArchive
 from mechsim.record.layout import CONTROLLER_STATE, NAMED_GROUPS, Recording
 from mechsim.record.validity import VALIDITY_KEY, CarriedValidity, validity_from_json
+from mechsim.run_lines import NOTES_PLAIN_KEY, PLAIN_KEY, with_plain
 from mechsim.testing.driver import (
     MATERIAL_OVERRIDES_KEY,
     MESSAGE_KIND,
@@ -377,7 +378,7 @@ class RecordArchiveReader:
         if mode == "none":
             mode = None
             control_rate = None
-        approximations = tuple(json.loads(extra.get("approximations", "[]")))
+        approximations = with_plain(json.loads(extra.get("approximations", "[]")), extra.get(PLAIN_KEY))
         metadata = RunMetadata(
             run_id=extra["run_id"],
             case_id=identity.test_case_id,
@@ -396,7 +397,7 @@ class RecordArchiveReader:
                 tuple(json.loads(extra.get("sink_errors", "[]"))),
                 tuple(json.loads(extra.get("hook_errors", "[]"))),
                 approximations,
-                tuple(json.loads(extra.get("notes", "[]"))),
+                with_plain(json.loads(extra.get("notes", "[]")), extra.get(NOTES_PLAIN_KEY)),
             ),
             bindings=tuple((item[0], item[1]) for item in json.loads(extra["bindings"])),
             control_rate=control_rate,

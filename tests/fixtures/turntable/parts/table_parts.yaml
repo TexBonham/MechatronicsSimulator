@@ -1,0 +1,92 @@
+types:
+  - name: planetary_gearbox
+    version: 1.0.0
+    category: transmission
+    description: Planetary reduction; ratio is the input's angle over the output's.
+    parameters:
+      - {name: mass, dimension: "[mass]", minimum: 0 kg}
+      - {name: ratio, dimension: dimensionless, minimum: "1", maximum: "100"}
+      - {name: efficiency, dimension: dimensionless, minimum: "0.01", maximum: "1"}
+      - {name: stiffness, dimension: "[mass] * [length] ** 2 / [time] ** 2 / [angle]", minimum: 0 N*m/rad}
+      - {name: backlash, dimension: "[angle]", minimum: 0 rad, default: 0 rad}
+      - {name: slip, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
+      - {name: self_locking, kind: flag, default: false}
+    tiers:
+      - {name: rigid, parameters: [mass, ratio, efficiency, slip, self_locking]}
+      - {name: compliant, parameters: [stiffness, backlash]}
+    mechanical:
+      mass: {source: parameter, parameter: mass}
+      mounts:
+        - {name: input, kind: shaft, offset: [0 mm, 0 mm, 0 mm]}
+        - {name: output, kind: clamp, offset: [0 mm, 0 mm, 0 mm]}
+      shaft_axis: [0.0, 0.0, 1.0]
+    electrical: {pins: []}
+    ratings: {absolute_maximums: []}
+    thermal: {held_constant: true, temperature: 298.15 K}
+    transmission: gear_pair
+    plugin: {cpp: gear_pair}
+  - name: hall_home_sensor
+    version: 1.0.0
+    category: sensor
+    description: Hall switch that reads a magnet on a turning joint.
+    parameters:
+      - {name: mass, dimension: "[mass]", minimum: 0 kg}
+      - {name: resolution, dimension: "[angle]", minimum: 0 deg}
+      - {name: noise, dimension: "[angle]", default: 0 deg, minimum: 0 deg}
+      - {name: delay, dimension: "[time]", default: 0 s, minimum: 0 s}
+      - {name: sample_rate, dimension: "1 / [time]", minimum: 1 Hz}
+      - {name: debounce_time, dimension: "[time]", default: 0 s, minimum: 0 s}
+      - {name: normally_open, kind: flag, default: true}
+      - {name: max_voltage, dimension: "[mass] * [length] ** 2 / [time] ** 3 / [current]", minimum: 0 V}
+      - {name: max_current, dimension: "[current]", minimum: 0 A}
+    tiers:
+      - {name: ideal, parameters: [mass, resolution, noise, delay, sample_rate, normally_open, max_voltage, max_current]}
+      - {name: bounce, parameters: [debounce_time]}
+    mechanical:
+      mass: {source: parameter, parameter: mass}
+      mounts:
+        - {name: body, kind: bolt_pattern, offset: [0 mm, 0 mm, 0 mm]}
+    electrical:
+      pins:
+        - {name: out, direction: output, signal_kind: digital, voltage_rating: max_voltage, current_rating: max_current}
+        - {name: common, direction: ground, signal_kind: ground}
+    ratings: {absolute_maximums: []}
+    thermal: {held_constant: true, temperature: 298.15 K}
+    senses:
+      targets: [joint]
+      required: [position, actuate_above]
+    failure_modes: [stuck]
+    plugin: {cpp: limit_switch}
+parts:
+  - name: my_nema17
+    type: stepper_behavioral
+    tier: behavioral
+    description: The turntable's motor.
+    source: example values
+    values:
+      mass: 0.35 kg
+      step_angle: 1.8 deg
+      holding_torque: 0.45 N*m
+      rotor_inertia: 68 g*cm**2
+      viscous_damping: 2e-3 N*m*s
+      rated_current: 1.7 A
+      max_voltage: 24 V
+      phase_resistance: 1.65 ohm
+      phase_inductance: 3.2 mH
+    torque_speed_curve:
+      - {speed: 0 rpm, torque: 0.45 N*m}
+      - {speed: 300 rpm, torque: 0.40 N*m}
+      - {speed: 900 rpm, torque: 0.25 N*m}
+      - {speed: 1800 rpm, torque: 0.11 N*m}
+  - name: planetary_10to1
+    type: planetary_gearbox
+    tier: compliant
+    description: One stage, 10 to 1.
+    source: example values
+    values: {mass: 0.2 kg, ratio: "10", efficiency: "0.85", stiffness: 1500 N*m/rad}
+  - name: hall_a3144
+    type: hall_home_sensor
+    tier: ideal
+    description: Hall switch.
+    source: example values
+    values: {mass: 2 g, resolution: 0.1 deg, sample_rate: 1 kHz, normally_open: true, max_voltage: 24 V, max_current: 25 mA}

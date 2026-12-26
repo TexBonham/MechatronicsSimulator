@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <functional>
+#include <numbers>
 #include <vector>
 
 #include "carried_helpers.hpp"
@@ -13,7 +14,9 @@
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
 #include "mechsim/engine/transmission.hpp"
+#include "reaction_helpers.hpp"
 #include "rope_helpers.hpp"
+#include "spec_tolerances.hpp"
 
 using mechsim::engine::Body;
 using mechsim::engine::IntegratorScheme;
@@ -25,8 +28,18 @@ using mechsim::engine::Rope;
 using mechsim::engine::SemiImplicitEuler;
 using mechsim::engine::State;
 using mechsim::engine::StepConfig;
+using mechsim::engine::test::Balance;
+using mechsim::engine::test::Inputs;
+using mechsim::engine::test::Watch;
 using mechsim::engine::test::add_bob;
+using mechsim::engine::test::com_velocities;
 using mechsim::engine::test::gravity;
+using mechsim::engine::test::joint_of;
+using mechsim::engine::test::mass_of;
+using mechsim::engine::test::slide;
+using mechsim::engine::test::start_of;
+using mechsim::engine::test::total_load;
+using mechsim::engine::test::watch_balance;
 
 // What a step records of a rope's force (ENG-047, brief M8-E1). The oracles are the balance, not the engine's rope law.
 //
@@ -57,7 +70,7 @@ namespace {
 constexpr double axial = 2e5;
 constexpr double rope_density = 0.02;
 constexpr double step_length = 1e-3;
-constexpr double bound = 1e-9;
+constexpr double bound = mechsim::engine::test::spec_tolerance::eng_047_force;
 
 struct Rig {
     MultibodyModel model;
@@ -99,36 +112,6 @@ Rig vertical_rig(double gap, double damping) {
     static_cast<void>(
         add_rope(out.model, make_rope(out.hanger, out.load, 1, 1.0, damping), Eigen::Vector3d::Zero(), at));
     return out;
-}
-
-double mass_of(const MultibodyModel& model, Eigen::Index body) {
-    return model.bodies[static_cast<std::size_t>(body)].mass;
-}
-
-const JointOutput& joint_of(const MultibodyProvider& provider, Eigen::Index body) {
-    return provider.outputs().joints[static_cast<std::size_t>(body)];
-}
-
-// World velocity of every body's center of mass.
-std::vector<Eigen::Vector3d> com_velocities(const MultibodyProvider& provider, const State& state) {
-    std::vector<Eigen::Vector3d> out;
-    const std::vector<mechsim::engine::BodyOutput> bodies = provider.body_states(state.q, state.v);
-    for (std::size_t i = 0; i < bodies.size(); ++i) {
-        const Eigen::Vector3d omega = bodies[i].spatial_velocity.head<3>();
-        const Eigen::Vector3d arm = bodies[i].orientation * provider.model().bodies[i].com;
-        out.emplace_back(bodies[i].origin_velocity + omega.cross(arm));
-    }
-    return out;
-}
-
-// The sum over every body of m (a - g), from the recorded motion of one step.
-Eigen::Vector3d total_load(const MultibodyModel& model, const std::vector<Eigen::Vector3d>& before,
-                           const std::vector<Eigen::Vector3d>& after, double h) {
-    Eigen::Vector3d sum = Eigen::Vector3d::Zero();
-    for (std::size_t i = 0; i < model.bodies.size(); ++i) {
-        sum += model.bodies[i].mass * ((after[i] - before[i]) / h - model.gravity);
-    }
-    return sum;
 }
 
 struct OneSegmentStep {
@@ -540,65 +523,6 @@ TEST_CASE("rope reaction: a load moving across its rope pushes by the turning's 
 
 namespace {
 
-// What the bodies of a run balance to. Every joint but the held ones carries along its freedoms its input alone (1),
-// and the held ones, the roots of the trees the ropes hang from among them, carry together the sum over every body of
-// m (a - g) (2): their transmissions, springs and drives are in their reactions.
-struct Watch {
-    std::vector<Eigen::Index> held;   // joints with a transmission, a spring or a drive: not read along their freedoms
-    std::vector<Eigen::Index> roots;  // joints to the world that carry everything
-};
-
-struct Balance {
-    double joint = 0.0;  // N or N m
-    double root = 0.0;   // N
-    double peak = 0.0;   // largest rope tension, N
-    int solved_again = 0;
-    int snaps = 0;
-};
-
-using Inputs = std::function<void(int, MultibodyProvider&, Eigen::VectorXd&)>;
-
-Balance watch_balance(MultibodyProvider& provider, State& state, double h, int steps, const Watch& watch,
-                      const Inputs& inputs) {
-    const MultibodyModel& model = provider.model();
-    SemiImplicitEuler integrator(StepConfig{h});
-    Balance out;
-    std::vector<Eigen::Vector3d> before = com_velocities(provider, state);
-    for (int n = 0; n < steps; ++n) {
-        Eigen::VectorXd input = Eigen::VectorXd::Zero(provider.velocity_size());
-        if (inputs) {
-            inputs(n, provider, input);
-        }
-        provider.set_generalized_forces(input);
-        static_cast<void>(provider.step(integrator, state));
-        const std::vector<Eigen::Vector3d> after = com_velocities(provider, state);
-        for (Eigen::Index i = 0; i < static_cast<Eigen::Index>(model.bodies.size()); ++i) {
-            const Eigen::VectorXd force = joint_of(provider, i).generalized_force;
-            if (force.size() == 0 || std::find(watch.held.begin(), watch.held.end(), i) != watch.held.end()) {
-                continue;
-            }
-            const Eigen::VectorXd miss = force - input.segment(provider.velocity_offset(i), force.size());
-            out.joint = std::max(out.joint, miss.cwiseAbs().maxCoeff());
-        }
-        Eigen::Vector3d held = Eigen::Vector3d::Zero();
-        for (const Eigen::Index root : watch.roots) {
-            held += joint_of(provider, root).reaction_wrench.tail<3>();
-        }
-        out.root = std::max(out.root, (held - total_load(model, before, after, h)).norm());
-        before = after;
-        out.peak = std::max(out.peak, provider.outputs().ropes[0].max_tension);
-        if (provider.outputs().rope_passes > 1) {
-            ++out.solved_again;
-        }
-        for (const mechsim::engine::ModelChangeEvent& event : provider.outputs().events) {
-            if (event.kind == mechsim::engine::ModelChange::RopeSnapped) {
-                ++out.snaps;
-            }
-        }
-    }
-    return out;
-}
-
 void check_balance(const char* what, const Balance& balance, double weight) {
     std::printf(
         "[ENG-047] %s: peak tension %.4g N, %d steps solved again; worst joint %.3e N or N m, roots %.3e N, bound "
@@ -607,21 +531,6 @@ void check_balance(const char* what, const Balance& balance, double weight) {
     CHECK(balance.peak > weight);
     CHECK(balance.joint <= bound * weight);
     CHECK(balance.root <= bound * weight);
-}
-
-State start_of(const MultibodyProvider& provider) {
-    return State{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-}
-
-Body slide(const char* name, Eigen::Index parent, const Eigen::Vector3d& axis, double mass) {
-    Body body;
-    body.name = name;
-    body.parent = parent;
-    body.joint.type = JointType::Prismatic;
-    body.joint.axis = axis;
-    body.mass = mass;
-    body.inertia = 1e-3 * Eigen::Matrix3d::Identity();
-    return body;
 }
 
 // A 1 kg load on a rope of 1 m below point on body, gap short of the rest length, 0.2 m to the side.
@@ -866,4 +775,288 @@ TEST_CASE("rope reaction: the balance holds beside a joint backlash", "[ENG-047]
         CHECK(open > 0);
         CHECK(balance.solved_again > 0);
     }
+}
+
+// ===== Snap on the applied force (brief M9-E3) ============================
+// A rope snaps in the step whose applied force along a segment first exceeds the breaking tension (rope.hpp, Snap).
+// What a step applied along segment s of a chain on the vertical is read off the motion, as in the balance above: all
+// that hangs below it, F_s = sum over the nodes and the load below of m (a_z + g). The law at the step's end, which
+// RopeOutput::tension publishes, is another number: a light node whose segment goes taut at speed v reads the damper's
+// c v there, and the next step, stopping a node of a few grams, applies no more than its momentum over h.
+
+namespace {
+
+// The load on the vertical, the chain's nodes evenly between, the rope's limit and what the snap is judged from.
+Rig breaking_rig(int segments, double gap, double damping, double breaking) {
+    Rig out;
+    out.model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+    out.model.bodies.push_back(hanger_body(JointType::Fixed, -1));
+    out.hanger = 0;
+    const Eigen::Vector3d at(0.0, 0.0, -(1.0 - gap));
+    out.load = add_bob(out.model, at, 1.0);
+    Rope rope = make_rope(out.hanger, out.load, segments, 1.0, damping);
+    rope.breaking_tension = breaking;
+    static_cast<void>(add_rope(out.model, rope, Eigen::Vector3d::Zero(), at));
+    return out;
+}
+
+// F_s for every segment, from the velocities before and after the step.
+std::vector<double> applied_pulls(const Rig& rig, const std::vector<Eigen::Vector3d>& before,
+                                  const std::vector<Eigen::Vector3d>& after, double h) {
+    const Rope& rope = rig.model.ropes[0];
+    std::vector<Eigen::Index> below = rope.nodes;
+    below.push_back(rig.load);
+    std::vector<double> out(below.size(), 0.0);
+    double sum = 0.0;
+    for (std::size_t s = below.size(); s-- > 0;) {
+        const auto body = static_cast<std::size_t>(below[s]);
+        sum += rig.model.bodies[body].mass * ((after[body].z() - before[body].z()) / h + gravity);
+        out[s] = sum;
+    }
+    return out;
+}
+
+struct Snap {
+    int step = -1;  // the first step, from 1, that lists RopeSnapped
+    mechsim::engine::ModelChangeEvent event;
+};
+
+Snap snapped_in(const MultibodyProvider& provider, int step) {
+    Snap out;
+    for (const mechsim::engine::ModelChangeEvent& event : provider.outputs().events) {
+        if (event.kind == mechsim::engine::ModelChange::RopeSnapped) {
+            out.step = step;
+            out.event = event;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+// The chain of E1's review: eight segments, 50 N s, 600 N, laid 0.25 m short. The law passes 600 N on ticks a node of
+// 2.5 g goes taut while the load has not been pulled; the rope may let go in the first step that applied more than
+// 600 N along a segment, and in no other. With the limit at infinity the same motion says whether such a step comes.
+TEST_CASE("rope snap: a tension no step applied does not snap a rope", "[ENG-034][ENG-047]") {
+    const double breaking = 600.0;
+    const Rig rig = breaking_rig(8, 0.25, 50.0, breaking);
+    MultibodyProvider provider(rig.model);
+    State state = start_of(provider);
+    SemiImplicitEuler integrator(StepConfig{step_length});
+    const double weight = gravity * mass_of(rig.model, rig.load);
+    std::vector<Eigen::Vector3d> before = com_velocities(provider, state);
+    int false_alarms = 0;
+    int unloaded_alarms = 0;
+    double largest = 0.0;
+    double largest_law = 0.0;
+    int crossing = -1;
+    Snap snap;
+    for (int n = 1; n <= 1000 && snap.step < 0; ++n) {
+        static_cast<void>(provider.step(integrator, state));
+        const std::vector<Eigen::Vector3d> after = com_velocities(provider, state);
+        const std::vector<double> pulls = applied_pulls(rig, before, after, step_length);
+        before = after;
+        const double pull = *std::max_element(pulls.begin(), pulls.end());
+        const double law = provider.outputs().ropes[0].max_tension;
+        largest = std::max(largest, pull);
+        largest_law = std::max(largest_law, law);
+        if (law > breaking && pull <= breaking) {
+            ++false_alarms;
+            if (std::abs(pulls.back()) <= bound * weight) {
+                ++unloaded_alarms;
+            }
+        }
+        if (pull > breaking && crossing < 0) {
+            crossing = n;
+        }
+        snap = snapped_in(provider, n);
+    }
+    std::printf(
+        "[ENG-034] falling chain, 600 N: the law above it on %d ticks whose step applied less (on %d the load was not "
+        "pulled), up to %.6g N; the steps applied up to %.6g N; crossing in step %d, snapped in step %d\n",
+        false_alarms, unloaded_alarms, largest_law, largest, crossing, snap.step);
+    CHECK(false_alarms > 0);
+    CHECK(unloaded_alarms > 0);
+    CHECK(snap.step == crossing);
+}
+
+// A load M released at the rest length of an undamped rope of one segment, x = sqrt(k / M) h. In (e - e_s, v / omega)
+// the step turns by theta = atan x and shrinks by (1 + x^2)^(-1/2), so the force it applies, k times its end stretch,
+// is
+//   F_n = M g (1 - (1 + x^2)^(-n / 2) cos(n theta)),
+// whose value at n theta = pi is ENG-047's peak P = M g (1 + (1 + x^2)^(-pi / (2 atan x))). The largest of the F_n is
+// off P by less than M g x^2 / 4: the sampling costs at most (theta / 2)^2 / 2 of the swing M g, and the decay moves
+// the maximum x / 2 before pi, where it gains (x / 2)^2 / 2; with x at most 0.045 that is 6e-4 of P, inside the 1 %.
+TEST_CASE("rope snap: a load let down on a rope snaps it in the step the closed form crosses the limit",
+          "[ENG-034][ENG-047]") {
+    for (const double h : {1e-4, 5e-5}) {
+        const Rig plain = breaking_rig(1, 0.0, 0.0, 1e9);
+        const double mass = mass_of(plain.model, plain.load);
+        const double x = std::sqrt(axial / mass) * h;
+        const double theta = std::atan(x);
+        const double peak = mass * gravity * (1.0 + std::pow(1.0 + x * x, -std::numbers::pi / (2.0 * theta)));
+        const int periods = static_cast<int>(std::ceil(6.0 * std::numbers::pi / theta));
+        const auto closed_form = [&](int n) {
+            return mass * gravity * (1.0 - std::pow(1.0 + x * x, -0.5 * n) * std::cos(n * theta));
+        };
+        const double offset = mechsim::engine::test::spec_tolerance::eng_047_snap_offset;
+        for (const double share : {1.0 + offset, 1.0 - offset}) {
+            const double limit = share * peak;
+            int crossing = -1;
+            double largest = 0.0;
+            for (int n = 1; n <= periods; ++n) {
+                largest = std::max(largest, closed_form(n));
+                if (crossing < 0 && closed_form(n) > limit) {
+                    crossing = n;
+                }
+            }
+            const Rig rig = breaking_rig(1, 0.0, 0.0, limit);
+            MultibodyProvider provider(rig.model);
+            State state = start_of(provider);
+            SemiImplicitEuler integrator(StepConfig{h});
+            const double own = mass_of(rig.model, rig.hanger) * gravity;
+            Snap snap;
+            double reaction = 0.0;
+            for (int n = 1; n <= periods && snap.step < 0; ++n) {
+                static_cast<void>(provider.step(integrator, state));
+                reaction = joint_of(provider, rig.hanger).reaction_wrench[5] - own;
+                snap = snapped_in(provider, n);
+            }
+            std::printf(
+                "[ENG-034] let down, h %g s, limit %.2f of the peak %.6f N (largest step %.6f N): crossing in "
+                "step %d, snapped in step %d at %.9f N, the hanger's reaction %.9f N\n",
+                h, share, peak, largest, crossing, snap.step, snap.event.value, reaction);
+            CHECK(std::abs(largest / peak - 1.0) <= 0.25 * x * x);
+            CHECK(snap.step == crossing);
+            if (share < 1.0) {
+                REQUIRE(snap.step > 0);
+                CHECK(std::abs(snap.event.value - closed_form(crossing)) <= bound * peak);
+                CHECK(std::abs(snap.event.value - reaction) <= bound * peak);
+                CHECK(snap.event.limit == limit);
+                CHECK(snap.event.index == 0);
+            } else {
+                CHECK(snap.step == -1);
+                CHECK(provider.rope_attached(0));
+            }
+        }
+        // Held back for the whole run, the exceedance published is the largest of the F_n.
+        const Rig rig = breaking_rig(1, 0.0, 0.0, 0.99 * peak);
+        mechsim::engine::MultibodyConfig config;
+        config.rope_snap_evaluation_start = 1.0;
+        MultibodyProvider provider(rig.model, config);
+        State state = start_of(provider);
+        SemiImplicitEuler integrator(StepConfig{h});
+        double largest = 0.0;
+        for (int n = 1; n <= periods; ++n) {
+            static_cast<void>(provider.step(integrator, state));
+            largest = std::max(largest, closed_form(n));
+        }
+        CHECK(provider.rope_attached(0));
+        CHECK(std::abs(provider.outputs().ropes[0].held_tension - largest) <= bound * peak);
+    }
+}
+
+// The event's value is what the step applied along the segment it names: the hanger's reaction in that step where that
+// is the top one, and what hangs below it in any. A static overload snaps in the first judged step, with the weight.
+TEST_CASE("rope snap: the event carries the force of the step it lists", "[ENG-034][ENG-047]") {
+    for (const int segments : {1, 8}) {
+        for (const double damping : {0.0, 20.0, 400.0}) {
+            const double breaking = 150.0;
+            const Rig rig = breaking_rig(segments, 0.05, damping, breaking);
+            MultibodyProvider provider(rig.model);
+            State state = start_of(provider);
+            SemiImplicitEuler integrator(StepConfig{step_length});
+            const double own = mass_of(rig.model, rig.hanger) * gravity;
+            std::vector<Eigen::Vector3d> before = com_velocities(provider, state);
+            std::vector<double> pulls;
+            Snap snap;
+            double reaction = 0.0;
+            for (int n = 1; n <= 400 && snap.step < 0; ++n) {
+                static_cast<void>(provider.step(integrator, state));
+                const std::vector<Eigen::Vector3d> after = com_velocities(provider, state);
+                pulls = applied_pulls(rig, before, after, step_length);
+                before = after;
+                reaction = joint_of(provider, rig.hanger).reaction_wrench[5] - own;
+                snap = snapped_in(provider, n);
+                const double pull = *std::max_element(pulls.begin(), pulls.end());
+                CHECK((pull > breaking) == (snap.step > 0));
+            }
+            REQUIRE(snap.step > 0);
+            const double value = snap.event.value;
+            const double below = pulls[static_cast<std::size_t>(snap.event.index)];
+            std::printf(
+                "[ENG-034] %d segments, %g N s: segment %d snapped in step %d at %.9f N; what hangs below it %.3e "
+                "N off, the hanger's reaction %.9f N\n",
+                segments, damping, static_cast<int>(snap.event.index), snap.step, value, std::abs(value - below),
+                reaction);
+            CHECK(std::abs(value - below) <= bound * value);
+            CHECK(std::abs(pulls.front() - reaction) <= bound * value);
+            CHECK(snap.event.time == state.t);
+        }
+    }
+    const double weight = gravity * (1.0 + 0.5 * rope_density);
+    const Rig rig = breaking_rig(1, -weight / axial, 20.0, 0.5 * weight);
+    REQUIRE(std::abs(mass_of(rig.model, rig.load) * gravity - weight) <= bound * weight);
+    for (const int judged : {0, 7}) {
+        mechsim::engine::MultibodyConfig config;
+        config.rope_snap_evaluation_start = judged * step_length;
+        MultibodyProvider provider(rig.model, config);
+        State state = start_of(provider);
+        SemiImplicitEuler integrator(StepConfig{step_length});
+        Snap snap;
+        for (int n = 1; n <= judged + 1; ++n) {
+            REQUIRE(snap.step < 0);
+            static_cast<void>(provider.step(integrator, state));
+            snap = snapped_in(provider, n);
+        }
+        CHECK(snap.step == judged + 1);
+        CHECK(std::abs(snap.event.value - weight) <= bound * weight);
+        const double own = mass_of(rig.model, rig.hanger) * gravity;
+        CHECK(std::abs(joint_of(provider, rig.hanger).reaction_wrench[5] - own - snap.event.value) <= bound * weight);
+        if (judged > 0) {
+            CHECK(std::abs(provider.outputs().ropes[0].held_tension - weight) <= bound * weight);
+        }
+    }
+    // A held step of a static start judges the start's force, at rest the weight.
+    MultibodyProvider held(rig.model);
+    State state = start_of(held);
+    static_cast<void>(held.hold(state, step_length));
+    const Snap snap = snapped_in(held, 1);
+    CHECK(snap.step == 1);
+    CHECK(std::abs(snap.event.value - weight) <= bound * weight);
+    CHECK_FALSE(held.rope_attached(0));
+}
+
+// The second-order tier steps no rope whose segment changes class, so a segment's law acted, damper included, on both
+// sides of every state of a run, and the start's force, which the tier's reactions carry, is one the rope bore: it is
+// judged by that, and snaps in the step that starts above the limit.
+TEST_CASE("rope snap: the second-order tier judges the force its reactions carry", "[ENG-034][ENG-055]") {
+    const double weight = gravity * (1.0 + 0.5 * rope_density);
+    const double breaking = 1.45 * weight;
+    const Rig rig = breaking_rig(1, -weight / axial, 20.0, breaking);
+    MultibodyProvider provider(rig.model);
+    State state = start_of(provider);
+    state.q[provider.position_offset(rig.load) + 2] = 0.5 * weight / axial;
+    StepConfig config;
+    config.h = 1e-4;
+    config.scheme = IntegratorScheme::GeneralizedAlpha;
+    config.rho_inf = 0.5;
+    const auto integrator = mechsim::engine::make_integrator(config, provider);
+    const double own = mass_of(rig.model, rig.hanger) * gravity;
+    double start = 0.5 * weight;
+    Snap snap;
+    for (int n = 1; n <= 200 && snap.step < 0; ++n) {
+        static_cast<void>(provider.step(*integrator, state));
+        snap = snapped_in(provider, n);
+        CHECK((start > breaking) == (snap.step > 0));
+        if (snap.step < 0) {
+            start = provider.outputs().ropes[0].load_end_tension;
+        }
+    }
+    REQUIRE(snap.step > 0);
+    const double reaction = joint_of(provider, rig.hanger).reaction_wrench[5] - own;
+    std::printf("[ENG-034][ENG-055] tier: snapped in step %d at %.9f N, its start's %.9f N, the hanger's %.9f N\n",
+                snap.step, snap.event.value, start, reaction);
+    CHECK(std::abs(snap.event.value - start) <= bound * weight);
+    CHECK(std::abs(snap.event.value - reaction) <= bound * weight);
 }

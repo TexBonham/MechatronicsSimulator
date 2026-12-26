@@ -18,6 +18,7 @@ from mechsim.builder.result import BuildError
 from mechsim.integrity.config import IntegrityConfig, parse_config
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.tier1 import (
+    YIELD_RULE,
     Tier1Service,
     break_lines,
     breaking_load,
@@ -28,6 +29,7 @@ from mechsim.library.registry import default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_integrity_tier1 import build_of, cantilever_model, views
 
 BLOCK_MASS = 2.0
@@ -450,7 +452,13 @@ def test_the_approximation_line_states_the_weld_compliance_and_its_static_deflec
     assert f"under the breaking load 100 N: {100.0 / stiffness:.3g} m" in line
     assert "the composite is taken at the reference configuration" in line
     assert "w h = 6.28 at 1 ms" in line
+    assert_plain(line)
     (designed,) = break_lines(broken, listed, table, 50.0, native)
+    assert_plain(designed)
+    assert designed.plain.printed() == (
+        "Fastening 'block_bolts': so that the joint can break, a very stiff spring stands in for a rigid one: under "
+        f"50 N that gives by {1e3 * 50.0 / stiffness:.2g} mm, and above 100 N the joint lets go. Nothing to do."
+    )
     assert f"under the design load 50 N: {50.0 / stiffness:.3g} m" in designed
     bare = json.loads(prepare_model(broken, None, 1e-3, welds).model_json)
     with pytest.raises(IntegrityError, match="states no weld gains for 'block'"):
@@ -467,6 +475,9 @@ def test_the_setup_publishes_requests_and_names_each_rule() -> None:
     assert setup.publishes_requests
     assert any(line.startswith("integrity tier 2 buckling collapse (INT-029)") for line in setup.approximations)
     assert "r k = 0.25 k" in setup.approximations[0]
+    assert_plain(setup.approximations[0])
+    assert "keeps 25 % of its stiffness" in setup.approximations[0].plain.printed()
+    assert_plain(YIELD_RULE)
     assert Tier1Service(config=config())(build_of(model), model, native) is None
 
 

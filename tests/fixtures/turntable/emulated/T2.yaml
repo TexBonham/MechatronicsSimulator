@@ -1,0 +1,37 @@
+id: T2
+title: The same on the emulated chip
+design: {name: turntable, version: 0.1.0}
+controller_mode: emulated
+seed: 1
+initial_state:
+  joints:
+    - {joint: table_joint, position: 0 rad, velocity: 0 rad/s}
+  controller: {state: homing}
+end: {at: 3 s, max_duration: 3 s}
+criteria:
+  - name: a_third_turn_from_home
+    check: value
+    quantity: joint:table_joint.position
+    statistic: final
+    comparison: within
+    target: 1.7944 rad
+    limit: 0.5 deg
+  - name: stays_off_the_lower_stop
+    check: value
+    quantity: joint:table_joint.position
+    statistic: minimum
+    comparison: at_least
+    limit: -0.4 rad
+  - name: no_lost_step
+    check: value
+    quantity: missed_steps:table_motor
+    statistic: final
+    comparison: within
+    target: "0"
+    limit: "0.25"
+  - name: enough_torque
+    check: value
+    quantity: torque_margin:table_motor
+    statistic: minimum
+    comparison: at_least
+    limit: 0 N*m

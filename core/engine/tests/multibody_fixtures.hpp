@@ -38,9 +38,9 @@ struct FourBar {
 
 // Crank (body 0) pivots at the world origin, coupler (body 1) at the crank tip, rocker (body 2) at (d, 0, 0); a
 // point constraint closes the coupler tip onto the rocker tip. All joints rotate about z.
-inline MultibodyModel four_bar_model(const FourBar& bar, const Eigen::Vector3d& gravity) {
+inline MultibodyModel four_bar_model(const FourBar& bar, const Eigen::Vector3d& field) {
     MultibodyModel model;
-    model.gravity = gravity;
+    model.gravity = field;
     model.bodies.push_back(rod("crank", -1, Eigen::Vector3d::Zero(), bar.crank, bar.density * bar.crank));
     model.bodies.push_back(
         rod("coupler", 0, Eigen::Vector3d(bar.crank, 0.0, 0.0), bar.coupler, bar.density * bar.coupler));

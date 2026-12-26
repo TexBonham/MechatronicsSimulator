@@ -402,6 +402,8 @@ void SignalLayer::start(const kernel::Rate& base_rate) {
     physics_inputs_.generalized_forces.assign(config_.velocity_dofs, 0.0);
     period_seconds_ = kernel::to_seconds(period, base_rate);
     controller_period_ = kernel::period_in_ticks(config_.controller_rate.value_or(config_.rate), base_rate).count();
+    layer_steps_ = std::max<std::int64_t>(controller_period_ / period.count(), 1);
+    layer_step_ = 0;
     const kernel::Rate controller = config_.controller_rate.value_or(config_.rate);
     const bool bound = !config_.bindings.buses().empty() || !config_.bindings.frames().empty();
     if (bound && controller_period_ < period.count()) {
@@ -829,14 +831,28 @@ void SignalLayer::event(kernel::SimTime t, std::string source, std::string kind,
 }
 
 // ===== ReadPinOutputs ==============================================================================================
+// SIG-038: of the N pulses of one controller tick the layer's step j of its R in that tick takes the whole ones due by
+// its end less those due before it, floor((j + 1) N / R) - floor(j N / R): N in all, and none after the R.
+std::uint32_t SignalLayer::pulses_due(std::size_t channel) const {
+    if (layer_step_ >= layer_steps_) {
+        return 0;
+    }
+    const auto whole = static_cast<std::uint64_t>(tick_pulses_.at(channel));
+    const auto step = static_cast<std::uint64_t>(layer_step_);
+    const auto steps = static_cast<std::uint64_t>(layer_steps_);
+    return static_cast<std::uint32_t>((((step + 1) * whole) / steps) - ((step * whole) / steps));
+}
+
 void SignalLayer::read_pin_outputs(bool fresh) {
+    ++layer_step_;
+    if (fresh) {
+        layer_step_ = 0;
+        tick_pulses_ = pin_outputs_.step_count;
+    }
     for (const ResolvedSlot& slot : slots_) {
         switch (slot.field) {
             case PinField::step_count:
-                bus_[slot.bus] = 0.0;
-                if (fresh) {
-                    bus_[slot.bus] = static_cast<double>(pin_outputs_.step_count.at(slot.channel));
-                }
+                bus_[slot.bus] = static_cast<double>(pulses_due(slot.channel));
                 break;
             case PinField::direction:
                 bus_[slot.bus] = static_cast<double>(pin_outputs_.direction.at(slot.channel) != 0U);

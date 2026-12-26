@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Collection, Iterable
 from pathlib import Path
@@ -47,6 +48,7 @@ from mechsim.design.schema import (
     SemVer,
     Senses,
     Time,
+    design_registry,
     iter_open_values,
     load_design,
     open_name,
@@ -60,6 +62,7 @@ from mechsim.units import (
     ANGULAR_SPEED,
     FREQUENCY,
     RATIO,
+    UnitError,
     dimension_fits,
     dimension_problem,
     dimensions_equal,
@@ -77,7 +80,9 @@ DESIGNS_ROOT = ROOT / "designs"
 ANY = "any"
 LENGTH = "[length]"
 TIME = "[time]"
-# Statistics of an oscillating series (SCO-020, SCO-027, SCO-028): meaningless on a step or count quantity.
+MASS = "[mass]"
+# Statistics of an oscillating series (SCO-020, SCO-027, SCO-028): meaningless on a step or count quantity, or on one
+# number a run (a rated load, SCO-014).
 SERIES_STATISTICS = ("period", "mean", "amplitude", "period_about_mean", "frequency_about_mean")
 
 # The body a case's initial payload is placed as at run time when no load cell senses it (`testing.core_driver`).
@@ -87,7 +92,7 @@ _N = r"[a-z][a-z0-9_]*"
 QUANTITY_REF_PATTERN = (
     rf"^(signal:{_N}\.{_N}|pose:{_N}\.(x|y|z|roll|pitch|yaw)|joint:{_N}\.(position|velocity)"
     rf"|rail:{_N}(\.voltage)?|state:{_N}|fault:{_N}|count:(message|state|fault)\.{_N}"
-    rf"|safety_factor:{_N}|deflection:{_N}|swing:{_N}\.{_N}(\.(x|y|z))?|missed_steps:{_N}|torque_margin:{_N})$"
+    rf"|safety_factor:{_N}|deflection:{_N}|rated_load:{_N}|swing:{_N}\.{_N}(\.(x|y|z))?|missed_steps:{_N}|torque_margin:{_N})$"
 )
 EVENT_REF_PATTERN = rf"^(message|state|fault|event):{_N}$"
 INSTANCE_PREFIX = "instance:"
@@ -159,9 +164,14 @@ class Quantity:
 
 
 def parse_any_quantity(text: Any) -> Quantity:
-    """Parse a quantity string of any dimension; a bare number is a ratio or a count (INV-003)."""
+    """Parse a quantity string of any dimension; a bare number in it is a ratio or a count (INV-003)."""
     if isinstance(text, Quantity):
         return text
+    if isinstance(text, int | float) and not isinstance(text, bool) and math.isfinite(text):
+        raise UnitError(
+            f'quantity must be a string with a unit, got {text!r}; for a quantity without a unit write "{text!r}", '
+            "in quotes"
+        )
     parsed = read_quantity(text)
     return Quantity(text, si_value(parsed), str(parsed.dimensionality))
 
@@ -711,6 +721,8 @@ def reference_dimension(reference: str) -> str | None:
         return "[mass] * [length] ** 2 / [time] ** 2"
     if kind == "deflection":
         return LENGTH
+    if kind == "rated_load":
+        return MASS
     if kind == "rail":
         if rest.endswith(".voltage"):
             return "[mass] * [length] ** 2 / [time] ** 3 / [current]"
@@ -766,8 +778,14 @@ class ValueCriterion(_Criterion):
                 errors.append(f"comparison {self.comparison!r} needs a limit")
             if self.target is not None or self.relative_limit is not None:
                 errors.append(f"comparison {self.comparison!r} takes no target or relative_limit")
-        if self.statistic in SERIES_STATISTICS and self.quantity.split(":")[0] in ("state", "fault", "count"):
+        kind = self.quantity.partition(":")[0]
+        if self.statistic in SERIES_STATISTICS and kind in ("state", "fault", "count", "rated_load"):
             errors.append(f"statistic {self.statistic!r} needs a series, not {self.quantity!r}")
+        if kind == "rated_load" and self.window is not None:
+            errors.append(
+                f"window: {self.quantity!r} is one number a run and takes none; the run's `integrity.evaluate_from` "
+                "says from when on it counts"
+            )
         if self.statistic == "mean" and (self.window is None or self.window.start is None):
             errors.append("statistic 'mean' needs a window with a start (the stated final window, SCO-027)")
         expected = self.expected_dimension()
@@ -926,6 +944,8 @@ class SettleCriterion(_Criterion):
         magnitude = _magnitude(self.band)
         if magnitude is not None and magnitude <= 0.0:
             errors.append(f"band must be positive, got {self.band}")
+        if self.quantity.startswith("rated_load:"):
+            errors.append(f"check 'settle_time' needs a series, not {self.quantity!r}")
         expected = reference_dimension(self.quantity)
         for value, what in ((self.band, "band"), (self.target, "target")):
             error = _dimension_error(value, expected, what)
@@ -1298,6 +1318,8 @@ def _check_reference(
         members = {body.name for body in design.bodies if body.flexible is not None}
         if rest not in members:
             errors.append(f"{path}: {rest!r} is not a structural member (a body with flexible)")
+    if kind == "rated_load":
+        errors.extend(f"{path}: {problem}" for problem in _unrated(rest, design))
     if kind in ("missed_steps", "torque_margin") and rest not in {item.name for item in design.components}:
         errors.append(f"{path}: unknown component {rest!r}")
     if kind == "message" and rest not in messages:
@@ -1314,6 +1336,37 @@ def _check_reference(
         errors.append(f"{path}: controller fault {rest!r} needs a design with firmware")
     elif kind == "fault" and design.firmware is not None and rest not in set(design.firmware.fault_codes.values()):
         errors.append(f"{path}: unknown controller fault {rest!r} (firmware.fault_codes)")
+
+
+def _unrated(tool: str, design: Design) -> list[str]:
+    """Why no run of `design` has a rated load of `tool` (INT-039): it is no end effector, or the integrity
+    configuration beside the design, the one a run reads, does not list the check `rating`."""
+    # Imported here: the integrity package reads this module.
+    from mechsim.integrity.config import FILE_NAME, load_config
+    from mechsim.integrity.plugin import IntegrityError
+    from mechsim.integrity.tier1 import design_folder
+
+    registry = design_registry(design)
+    kinds = {item.name: item.type for item in design.components if registry.has_type(item.type)}
+    tools = sorted(name for name, kind in kinds.items() if registry.component_type(kind).category == "end_effector")
+    if tool not in tools:
+        named = "it has none"
+        if len(tools) > 0:
+            named = f"here: {', '.join(tools)}"
+        return [f"{tool!r} is not an end effector of the design ({named})"]
+    path = design_folder(design) / FILE_NAME
+    needed = f"needs `checks: [{{check: rating}}]` in {FILE_NAME} beside the design"
+    if not path.is_file():
+        return [f"'rated_load:{tool}' {needed}: there is no such file"]
+    try:
+        listed = [str(entry.check) for entry in load_config(path, registry).checks]
+    except IntegrityError as error:
+        return [
+            f"'rated_load:{tool}' reads {FILE_NAME}, which does not load: {line}" for line in str(error).split("\n")
+        ]
+    if "rating" not in listed:
+        return [f"'rated_load:{tool}' {needed}: it does not list `rating`"]
+    return []
 
 
 def _joint_reference_dimension(reference: str, joints: dict[str, Any]) -> str | None:
