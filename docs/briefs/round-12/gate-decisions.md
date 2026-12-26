@@ -1,5 +1,7 @@
 # Milestone 9 gate: decisions for the owner
 
+**Ruled 2026-12-26: "Defaults, close and PR", every recommendation below taken, every item to confirm confirmed.** Record: `docs/queue.md`, "Owner answers, milestone 9 gate". A tolerance named here is a current value, changeable by a reviewed spec edit.
+
 Twenty-six items, collected as the round went; the numbers stay as they are cited elsewhere. Read by what is asked:
 
 | Asked | Items | Recommendation |
