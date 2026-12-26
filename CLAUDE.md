@@ -165,11 +165,11 @@ Detail: `docs/milestones.md`.
 | M6 | Gate passed 2026-12-22, confirmed by the owner 2026-12-23; merged to main (PR #11): round 9, hardening: recordings off numpy's CPU-dependent kernels (INV-023), the H7's facts in `chip.yaml`, hulls hashed, native and emulated pins equal on G1 to G4 (CTL-015); plan `docs/briefs/round-09/plan.md` |
 | M7 | Gate passed 2026-12-23, confirmed by the owner the same day (`docs/briefs/round-10/gate-decisions.md`); merged to main (PR #12): round 10, version 1 finished: closed loops (ADR 0021), joint backlash (ADR 0003 amendment), the last stubs, unit kinds and part tiers, engine speed measured; plan `docs/briefs/round-10/plan.md` |
 | M8 | Gate passed 2026-12-24, confirmed by the owner the same day (`docs/briefs/round-11/gate-decisions.md`); merged to main (PR #13): round 11 (`round/11-milestone-8`), bring your own machine: `validate` names what a run refuses (DES-058, TST-030), the guide `designs/GUIDE.md`, a user's parts and firmware beside the design (DES-059, DES-060), the proof kept as ACC-055; the rope force in recorded reactions (ENG-047); plan `docs/briefs/round-11/plan.md` |
-| M9 | Gate run 2026-12-25, for the owner (`docs/briefs/round-12/gate-decisions.md`): round 12 (`round/12-milestone-9`), what is recorded is what acted (welds ENG-035, contacts ENG-020, drag ENG-053, the rope snap ENG-047), and what is said can be acted on (one set of rules for `validate` and the run, warnings DES-061, plain report lines SCO-013); four readers of the guide, the jib and the screw carriage kept as ACC-056 and ACC-057; plan `docs/briefs/round-12/plan.md` |
+| M9 | Gate passed 2026-12-25, confirmed by the owner 2026-12-26 (`docs/briefs/round-12/gate-decisions.md`); round 12 (`round/12-milestone-9`), what is recorded is what acted (welds ENG-035, contacts ENG-020, drag ENG-053, the rope snap ENG-047), and what is said can be acted on (one set of rules for `validate` and the run, warnings DES-061, plain report lines SCO-013); four readers of the guide, the jib and the screw carriage kept as ACC-056 and ACC-057; plan `docs/briefs/round-12/plan.md` |
 
 ## Decisions
 
-Decisions log rows in the architecture doc (1-60 at the round 11 close); ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-61 at the round 12 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 

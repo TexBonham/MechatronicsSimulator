@@ -74,7 +74,7 @@ struct MultibodyModel;
 // u_t = 0, the push is at most c e0 / h, and none without a damper. (An end at the arm r of a body turning at omega
 // leaves the straight path by up to (h omega)^2 r / 2, which adds to s.)
 //
-// A set that comes back (proposed, brief M9-E3). The set a pass leads to is a function of the set it solved with: every
+// A set that comes back (brief M9-E3, owner 2026-12-26). The set a pass leads to is a function of the set it solved with: every
 // pass starts from the same state, and the constraint solve from zero impulses. A set met before in a step therefore
 // never settles by the rule above. From the first return to the end of the step:
 // 1. The segments that differ between the sets of the cycle are judged by the stretch their pull is made of,
@@ -132,7 +132,7 @@ struct MultibodyModel;
 // The costs of one step shrink with h^2; the number of such steps need not. MultibodyOutputs::rope_returns is how often
 // a set came back within the step, RopeOutput::set_returned whether in this rope.
 //
-// Energy from nothing (proposed, brief M9-E3). How far a step is off in energy, against the motion it stands in. The
+// Energy from nothing (brief M9-E3, owner 2026-12-26). How far a step is off in energy, against the motion it stands in. The
 // ends of a segment move by h u_1 as the step solved it, on which its force F works F . h u_1, and its spring goes from
 // k e0_+^2 / 2 to k e1_+^2 / 2, e0 and e1 its true stretches at the step's ends. A body's kinetic energy changes by the
 // work of the forces on it at the solved velocity less that of the change dv, dv^T I dv / 2 with I its spatial inertia
@@ -179,7 +179,7 @@ struct MultibodyModel;
 // -(tau x n) / d at a and -tau on from_body, and adds its coefficient times A^T A to D, A the map v -> omega_rel.
 // A small-swing pendulum on it decays with the logarithmic decrement of I theta'' + c theta' + g S theta = 0.
 //
-// Snap (ENG-034; proposed, brief M9-E3). In the first step whose applied force along a segment, F . n above, exceeds
+// Snap (ENG-034; brief M9-E3, owner 2026-12-26). In the first step whose applied force along a segment, F . n above, exceeds
 // breaking_tension, the last segment (to to_body) is removed from the next step on; the chain stays hung from
 // from_body, and the event's value is that F . n, the one the step's reactions carry. The law's tension at the step's
 // end (RopeOutput) is not it: a node of a few grams whose segment goes taut at speed v ends the step with the damper's

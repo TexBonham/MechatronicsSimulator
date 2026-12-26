@@ -234,7 +234,7 @@ TEST_CASE("a hanging rope carries its weight below the top attachment", "[ENG-04
     REQUIRE(provider.outputs().ropes[0].max_tension == top);
 }
 
-// Convergence through steps whose taut set comes back (rope.hpp, A set that comes back; proposed, brief M9-E3). A 1 kg
+// Convergence through steps whose taut set comes back (rope.hpp, A set that comes back; brief M9-E3, owner 2026-12-26). A 1 kg
 // load hung 3 cm off its center on four segments, dropped 0.35 m: caught at 0.27 s, it spins on the taut rope, where a
 // set comes back in tens to hundreds of steps. Backward Euler is of first order, and what such a step leaves out (the
 // arcs, the transverse term) falls with h^2 a step, so with h over the run: against a run at h_r = 0.01 ms, itself in

@@ -83,13 +83,13 @@ Gated on the criteria, not a date.
 | Report | Each approximation in plain words with what to do, its detail in the archive (SCO-013); a motor judged at a time step of 0.2 ms (SIG-033) |
 | Archive, baseline | All that lies beside a design, and a digest over it (REC-030); a baseline keeps a `pass` or `fail`, and says what moved |
 | The proof | Four readers with only `designs/GUIDE.md` and the command line built and used a jib arm (ACC-056, `tests/fixtures/jib/`); two reviewers a carriage on a screw (ACC-057, `tests/fixtures/carriage/`) and a belt drive with little to spare. A turntable with types of its own joined ACC-055, native and emulated |
-| Gate | Running since 2026-12-25: Opus audit without blocker or major; the Fable gate review at `0c59357` failed one item, the advice on motors, closed by brief M9-P5 |
+| Gate | Milestone 9 gate (round 12) 2026-12-25: Opus audit without blocker or major; the Fable gate review at `0c59357` failed one item, the report's advice on motors, closed by brief M9-P5; its fresh confirmation: pass with owner confirmations, the reference tier without a miss; confirmed by the owner 2026-12-26, every item of `docs/briefs/round-12/gate-decisions.md` at its recommendation |
 
 ## After milestone 9: fidelity items and carry
 
 The fidelity items were assigned here by ruling 8 of 2026-12-08 (`docs/briefs/round-06/plan.md`) under M4-6: kept, not
 dropped, and taken up by the next milestone that needs them. Milestone 5's carry was closed by round 9, and
-milestone 6's by round 10 and milestone 7's by round 11, but for the rows below.
+milestone 6's by round 10, milestone 7's by round 11 and milestone 8's by round 12, but for the rows below.
 
 | Item | Source | Reason it waits |
 |---|---|---|
@@ -106,17 +106,16 @@ milestone 6's by round 10 and milestone 7's by round 11, but for the rows below.
 | A transmission's backlash on the second-order tier (refused), and its damper's pull on the default tier (ENG-043) | Round 10, B1 | A brief when a design needs both; the pull is small |
 | A coordinate for the part behind a joint's free play (ENG-015) | Round 10, B1 | No shipped design has a joint with backlash |
 | ACC-038, a stepper at its curve's last speed | Milestone 6 gate review; round 10, P1 | Needs a motor model with electrical detail |
-| Two case files of one id in a folder suite share an archive name | Round 10, S1 review | Refused only when a baseline is in play |
+| Two case files of one id in a folder suite share an archive name | Round 10, S1 review; milestone 9 gate, item 24 | Refused only when a baseline is in play; a warning is ruled for the next milestone |
 | The gantry's hook: a part with a real rating in place of the 5 kg placeholder, which INT-039 flags at `warn` | Round 10, decision 6; `docs/gantry-team-inputs.md` | From the gantry team |
-| A criterion on a tool's rated load (INT-039) | Milestone 8 gate, decision 1 | Ruled 2026-12-24: the next milestone |
-| `validate` warns of mistakes the files show: coils, power, a switch beyond the end stops | Milestone 8 gate, decision 2 | Ruled 2026-12-24: the next milestone |
-| One module for the rules `validate` and the run share, the firmware's include rule and a rope beside an open value with it; a type's mistakes in one pass; no baseline `pass` replaced by `not_run` | Milestone 8 gate, decision 3 | Ruled 2026-12-24: the next milestone |
-| The report's approximation lines in plain words | Milestone 8 gate, decision 4 | Ruled 2026-12-24: the next milestone |
-| A digest over everything beside the design, and `integrity.yaml`, overrides, STEP files and hulls in the archive (REC-030) | Milestone 8 gate, decision 5 | Ruled 2026-12-24: the next milestone |
-| The forces of a weld, contacts and drag in recorded reactions, still those at the step's start (ENG-047, ENG-035) | Milestone 8 gate, decision 6 | Ruled 2026-12-24: the next milestone; moves stored recordings once |
-| A rope that snaps on a tension no step applied (ENG-034); the taut set that does not settle on a turning body | Milestone 8 gate, decision 7 | Ruled 2026-12-24: the next milestone; no shipped case meets either |
-| The impact check's threshold in one step (INT-011) | Milestone 8 gate, decision 8 | Ruled 2026-12-24: the next milestone |
-| LIB-008's renamed types through the reference tests themselves; a second user machine with a type of its own and a turning joint in ACC-055 | Round 11 gate review | The gate reviewer's turntable is there to take |
+| A motor's drive renewed within the time step, so that lost steps and torque margin are right at 1 ms (SIG-033, PHY-034); the static start's tolerance never below one rounding of the position times its stiffness (ENG-054) | Milestone 9 gate, items 14, 15 | Ruled 2026-12-26: the next milestone, first; G12 and G15 move |
+| A flexible body that swings with a load at one place of it (ENG-052) | Milestone 9 gate, item 22 | Ruled 2026-12-26: the next milestone, second; a load that slides along it stays as now |
+| The section of a flexible body weighed once, not twice (BLD-048) | Milestone 9 gate, item 17 | Ruled 2026-12-26: the next milestone, third; the gantry's recordings and G15's target move once |
+| A rope's force along the direction at the end of the step (ENG-047) | Milestone 9 gate, item 13 | Ruled 2026-12-26: the next milestone, with the first; every rope recording moves |
+| A criterion on a rope's pull that the report calls wrong is an error; a start at rest on an overloaded rope is one; a rope that snaps has its line; the integrity table's `snap` reads the applied force (INT-022) | Milestone 9 gate, items 8, 20, 23 | Ruled 2026-12-26: the next milestone |
+| A damping ratio for the arm's gears and `substeps: 7` for A6 | Milestone 9 gate, item 16 | Ruled 2026-12-26: the next milestone; the arm's baseline moves |
+| The memory a run needs told, and refused above a limit; the report's notes in plain words and the lines it lacks; `validate` on a payload hung from another body | Milestone 9 gate, items 4, 9, 24, 25 | Ruled 2026-12-26: the next milestone, one brief |
+| A real driver of 3 A or more in the catalogue; a time step given as a part of the tick, for ticks such as 3 kHz | Milestone 9 gate, items 18, 26 | Ruled 2026-12-26: the next milestone |
 
 ## Open values owed by the gantry team
 
